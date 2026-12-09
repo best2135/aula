@@ -117,9 +117,9 @@ fn event_capture_payloads_decode() {
 #[test]
 fn event_unknown_payloads_are_kept_raw() {
     for payload in [&[9, 7][..], &[5, 0x5d, 0, 0][..], &[7, 0, 0, 1][..]] {
-        let p = Packet::new(Command::Event, 1, 0, 0, &payload);
+        let p = Packet::new(Command::Event, 1, 0, 0, payload);
         let mut raw = [0u8; 14];
-        raw[..payload.len()].copy_from_slice(&payload);
+        raw[..payload.len()].copy_from_slice(payload);
         assert_eq!(Event::from_packet(&p), Some(Event::Unknown(raw)));
     }
 }
