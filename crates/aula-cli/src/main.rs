@@ -6,7 +6,11 @@ use std::time::Duration;
 use aula_engine::{Config, EngineHandle, Stats};
 use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
-use aula_proto::{F75_ANSI, Model, Packet, Rgb, model_query, per_key, solid};
+use aula_proto::Effect as FirmwareEffect;
+use aula_proto::{
+    Command as ProtoCommand, F75_ANSI, LedBlock, Model, Packet, ReadEffect, ReadEvent, ReadState,
+    Rgb, SleepTimer, model_query, per_key, read_step, solid,
+};
 use clap::{Parser, Subcommand};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -82,6 +86,8 @@ enum Command {
     },
     /// List effects and their parameters.
     Effects,
+    /// Print the keyboard's LED settings block (read-only: GET 0x44).
+    Settings,
 }
 
 /// The outcome of a command that talks to the keyboard.
@@ -319,6 +325,105 @@ fn run_identify(delay_ms: u64) -> Result<(), RunError> {
     Ok(())
 }
 
+fn format_effect(effect: FirmwareEffect) -> String {
+    match effect {
+        FirmwareEffect::Other(raw) => format!("unknown ({raw})"),
+        effect => format!("{:?} ({})", effect, effect.byte()),
+    }
+}
+
+fn format_sleep(sleep: SleepTimer) -> String {
+    match sleep {
+        SleepTimer::Off => "off (raw 0)".to_string(),
+        SleepTimer::Other(raw) => format!("unknown (raw {raw})"),
+        sleep => match sleep.seconds() {
+            Some(seconds) => format!("{seconds}s (raw {})", sleep.raw()),
+            None => format!("raw {}", sleep.raw()),
+        },
+    }
+}
+
+fn format_settings(block: &LedBlock) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("mode: {}\n", format_effect(block.mode)));
+    out.push_str(&format!(
+        "custom: {} (raw {})\n",
+        block.is_custom(),
+        block.custom_flag
+    ));
+    out.push_str(&format!("sleep: {}\n", format_sleep(block.sleep)));
+    out.push_str(&format!(
+        "debounce: stage {} (raw {})\n",
+        block.debounce_stage(),
+        block.debounce_raw()
+    ));
+    out.push_str(&format!(
+        "start_gp (0x0b): {} (0x{:02x})\n",
+        block.start_gp(),
+        block.start_gp()
+    ));
+    out.push_str(&format!("combo_value (0x16): {}\n", block.combo_value()));
+    out.push_str("slots:\n");
+    for (i, slot) in block.slots.iter().enumerate() {
+        let Some(effect) = FirmwareEffect::for_slot(i) else {
+            continue;
+        };
+        out.push_str(&format!(
+            "  {i} {effect:?}: brightness={} speed={} color={}\n",
+            slot.brightness, slot.speed, slot.color_index
+        ));
+    }
+    out
+}
+
+/// Reads the LED settings block with GET 0x44 and prints its named
+/// fields. Read-only: this never sends the 0x04 SET command.
+fn run_settings() -> Result<(), RunError> {
+    let conn = open_first()?;
+    print_device(conn.info());
+    let (mut state, mut effects) = read_step(
+        ReadState::Idle,
+        ReadEvent::Start {
+            command: ProtoCommand::GetLed,
+            sub: 0,
+        },
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        for effect in std::mem::take(&mut effects) {
+            match effect {
+                ReadEffect::Send(packet) => conn.send(&packet).map_err(RunError::from)?,
+            }
+        }
+        match state {
+            ReadState::Done(bytes) => {
+                let block = LedBlock::parse(&bytes)
+                    .map_err(|err| format!("invalid LED settings block: {err:?}"))?;
+                print!("{}", format_settings(&block));
+                return Ok(());
+            }
+            ReadState::Failed(err) => {
+                return Err(format!("reading LED settings failed: {err:?}").into());
+            }
+            ReadState::Idle | ReadState::Awaiting { .. } => {}
+        }
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .ok_or_else(|| "timed out reading LED settings".to_string())?;
+        let wait = remaining.min(Duration::from_secs(1));
+        let event = match conn.recv(wait) {
+            Ok(packet) => ReadEvent::Reply(packet),
+            Err(Error::Timeout) => ReadEvent::Timeout,
+            Err(err) => return Err(RunError::from(err)),
+        };
+        (state, effects) = read_step(state, event);
+    }
+}
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;
+
 fn run(command: Command) -> Result<(), RunError> {
     match command {
         Command::List => {
@@ -398,5 +503,6 @@ fn run(command: Command) -> Result<(), RunError> {
             seconds,
         } => run_play(&effect, fps, gap_ms, seconds),
         Command::Effects => run_effects(),
+        Command::Settings => run_settings(),
     }
 }
