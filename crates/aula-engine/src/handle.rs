@@ -13,7 +13,9 @@ use std::thread;
 
 use aula_fx::Effect;
 use aula_fx::ParamValue;
+use aula_hid::FirmwareVersion;
 use aula_proto::Frame;
+use aula_proto::Model;
 
 use crate::state::State;
 
@@ -57,10 +59,25 @@ pub(crate) enum Cmd {
     Stop,
 }
 
+/// The latest known facts about the connected keyboard, for a
+/// Device screen. Every field starts unknown and is filled in as the
+/// loop learns it: firmware from sysfs at connect, model and battery
+/// from the first `0x4a` poll after connecting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// Keyboard model (`0x05` reply), once read.
+    pub model: Option<Model>,
+    /// USB `bcdDevice` of the dongle, once discovered.
+    pub firmware: Option<FirmwareVersion>,
+    /// Battery percent (`0x4a` reply byte 0), once polled.
+    pub battery: Option<u8>,
+}
+
 /// Everything the handle and the loop thread share.
 pub(crate) struct Shared {
     pub(crate) state: State,
     pub(crate) stats: Stats,
+    pub(crate) device_info: DeviceInfo,
     /// Source ends of per-subscriber forwarder threads. Sending here
     /// never blocks (unbounded), and a dead subscriber is pruned when
     /// its send fails.
@@ -72,6 +89,7 @@ impl Shared {
         Shared {
             state: State::Disconnected,
             stats: Stats::default(),
+            device_info: DeviceInfo::default(),
             subscribers: Vec::new(),
         }
     }
@@ -224,6 +242,13 @@ impl EngineHandle {
     /// Counters since the loop started.
     pub fn stats(&self) -> Stats {
         self.lock_shared().stats
+    }
+
+    /// The latest known model, firmware and battery. Fields stay
+    /// `None` until the loop has read them (in preview-only mode,
+    /// forever).
+    pub fn device_info(&self) -> DeviceInfo {
+        self.lock_shared().device_info
     }
 
     /// Ask the loop to stop. The thread exits at its next tick (and

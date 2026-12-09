@@ -4,6 +4,7 @@ use aula_fx::Effect;
 use aula_fx::ParamValue;
 
 use crate::Config;
+use crate::DeviceInfo;
 use crate::EngineHandle;
 use crate::State;
 
@@ -32,6 +33,23 @@ fn start_runs_and_reaches_running_state() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+    handle.stop();
+}
+
+#[test]
+fn device_info_stays_unknown_in_preview_mode() {
+    // Preview-only mode opens no dongle, so nothing can be learned
+    // about a real device; the fields stay None rather than stale.
+    let handle = EngineHandle::start(preview_config());
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while handle.status() != State::Running {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "loop never reached Running"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(handle.device_info(), DeviceInfo::default());
     handle.stop();
 }
 
