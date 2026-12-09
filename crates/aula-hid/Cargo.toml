@@ -1,0 +1,13 @@
+[package]
+name = "aula-hid"
+description = "Linux hidraw transport for the AULA F75/F99 keyboards."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aula-proto = { path = "../aula-proto" }
+rustix = { version = "1", features = ["event", "pipe"] }
+
+[lints]
+workspace = true

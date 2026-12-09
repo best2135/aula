@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/aula-cli",
+    "crates/aula-hid",
     "crates/aula-proto",
 ]
 
