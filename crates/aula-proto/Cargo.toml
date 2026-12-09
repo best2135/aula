@@ -1,0 +1,9 @@
+[package]
+name = "aula-proto"
+description = "AULA F75 wire protocol: packet framing, commands and parsing. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

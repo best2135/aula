@@ -1,0 +1,150 @@
+/// HID report ID of the dongle's vendor channel. Byte 0 of every packet.
+pub const REPORT_ID: u8 = 0x13;
+/// Full packet length, report ID and checksum included.
+pub const PACKET_LEN: usize = 20;
+/// Payload bytes per packet (bytes 5..19).
+pub const PAYLOAD_LEN: usize = 14;
+
+const PAYLOAD_START: usize = 5;
+const CHECKSUM: usize = PACKET_LEN - 1;
+
+/// Command byte (packet byte 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Ask for the model ID. The reply carries it at byte 10.
+    ModelId,
+    /// First command the OEM software sends. Purpose unknown.
+    Hello,
+    /// LED color data.
+    Lighting,
+    /// A command byte this crate does not name yet.
+    Other(u8),
+}
+
+impl Command {
+    pub fn byte(self) -> u8 {
+        match self {
+            Command::ModelId => 0x05,
+            Command::Hello => 0x07,
+            Command::Lighting => 0x88,
+            Command::Other(b) => b,
+        }
+    }
+
+    pub fn from_byte(b: u8) -> Self {
+        match b {
+            0x05 => Command::ModelId,
+            0x07 => Command::Hello,
+            0x88 => Command::Lighting,
+            b => Command::Other(b),
+        }
+    }
+}
+
+/// One checksummed 20-byte packet:
+///
+/// | byte  | meaning                                        |
+/// |-------|------------------------------------------------|
+/// | 0     | report ID `0x13`                               |
+/// | 1     | command                                        |
+/// | 2     | packets in this message                        |
+/// | 3     | index of this packet                           |
+/// | 4     | high nibble: sub-mode, low nibble: payload len |
+/// | 5..19 | payload                                        |
+/// | 19    | sum of bytes 0..19, mod 256                    |
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Packet([u8; PACKET_LEN]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParseError {
+    Length(usize),
+    ReportId(u8),
+    Checksum { expected: u8, found: u8 },
+}
+
+impl Packet {
+    /// Builds a packet. `byte4` is sent as given; lighting packets put the
+    /// sub-mode in its high nibble and the payload length in its low nibble.
+    ///
+    /// # Panics
+    /// If `payload` is longer than [`PAYLOAD_LEN`].
+    pub fn new(command: Command, total: u8, index: u8, byte4: u8, payload: &[u8]) -> Self {
+        assert!(
+            payload.len() <= PAYLOAD_LEN,
+            "payload over {PAYLOAD_LEN} bytes"
+        );
+        let mut b = [0u8; PACKET_LEN];
+        b[0] = REPORT_ID;
+        b[1] = command.byte();
+        b[2] = total;
+        b[3] = index;
+        b[4] = byte4;
+        b[PAYLOAD_START..PAYLOAD_START + payload.len()].copy_from_slice(payload);
+        b[CHECKSUM] = checksum(&b);
+        Packet(b)
+    }
+
+    /// Parses a packet read from the device. Validates length, report ID and checksum.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        let b: [u8; PACKET_LEN] = bytes
+            .try_into()
+            .map_err(|_| ParseError::Length(bytes.len()))?;
+        if b[0] != REPORT_ID {
+            return Err(ParseError::ReportId(b[0]));
+        }
+        let expected = checksum(&b);
+        if b[CHECKSUM] != expected {
+            return Err(ParseError::Checksum {
+                expected,
+                found: b[CHECKSUM],
+            });
+        }
+        Ok(Packet(b))
+    }
+
+    pub fn bytes(&self) -> &[u8; PACKET_LEN] {
+        &self.0
+    }
+
+    pub fn command(&self) -> Command {
+        Command::from_byte(self.0[1])
+    }
+
+    pub fn total(&self) -> u8 {
+        self.0[2]
+    }
+
+    pub fn index(&self) -> u8 {
+        self.0[3]
+    }
+
+    pub fn byte4(&self) -> u8 {
+        self.0[4]
+    }
+
+    pub fn payload(&self) -> &[u8; PAYLOAD_LEN] {
+        self.0[PAYLOAD_START..CHECKSUM]
+            .try_into()
+            .unwrap_or(&[0; PAYLOAD_LEN])
+    }
+}
+
+impl std::fmt::Debug for Packet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, b) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(" ")?;
+            }
+            write!(f, "{b:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+fn checksum(b: &[u8; PACKET_LEN]) -> u8 {
+    b[..CHECKSUM].iter().fold(0u8, |s, &x| s.wrapping_add(x))
+}
+
+#[cfg(test)]
+#[path = "packet_tests.rs"]
+mod tests;

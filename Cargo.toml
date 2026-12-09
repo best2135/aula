@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aula-proto",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.0.1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"

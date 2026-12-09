@@ -1,0 +1,58 @@
+# Aula
+
+Linux configurator for the AULA F75 keyboard, in Rust. The UI is built on Rune (github.com/anomalyco/rune), pinned to a `dev` rev.
+
+## Layout
+
+- `crates/aula-proto`: the wire protocol. Packet framing, checksums, commands, typed models. No I/O, no allocation in hot paths beyond what a message needs. Every byte layout here has a test built from a real capture.
+- `crates/aula-hid` (planned): Linux transport. Finds the keyboard through sysfs `hidraw` nodes by VID, PID and HID usage page, and sends and receives `aula-proto` packets.
+- `crates/aula-cli` (planned): the `aula` command for probing and scripting the keyboard.
+- `app/` (planned): the Rune desktop app.
+- `docs/protocol/`: the protocol spec. One file per transport or feature. Each claim carries its evidence label: `confirmed` (seen on a real F75), `capture` (seen in a USB capture of the OEM software), `decompiled` (read from the OEM software) or `inferred`.
+- `research/`: notes behind decisions, reverse-engineering logs, tool scripts. Raw captures live in `research/captures/` with a README per capture saying what was clicked.
+- `tools/`: scripts that do or prove a step (capture decoders, packet diffing).
+
+Layering: `aula-proto` depends on nothing in this repo. `aula-hid` depends on `aula-proto`. `aula-cli` and `app` depend on both.
+
+## Devices
+
+- 2.4G dongle: USB `3554:fa09`. Interface 1, usage page `0xFF02`, report `0x13`, 20-byte packets with an 8-bit sum checksum.
+- Wired: USB `258a:010c` (Sinowealth), interface 1, usage page `0xFF00`, feature report `0x06`, 520 bytes. Unconfirmed on the F75.
+- Model IDs: `0xCD` F75, `0xA4` F99.
+- `packaging/70-aula-f75.rules` gives the logged-in user access to both hidraw nodes.
+
+## Commands
+
+- `cargo test --workspace`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo fmt --all --check`
+
+## Changes
+
+- Work on `master`. It is fast-forward-only: never force-push or rewrite it.
+- Commit messages follow Conventional Commits, as Rune does: `type(scope): subject` in the imperative, under 72 characters. Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore`, `research`. Scope is the crate or area (`proto`, `hid`, `cli`, `app`, `protocol`, `re`). The body is a bullet list of what changed and why, wrapped at 72.
+- One logical change per commit. A commit builds and passes tests on its own.
+- Keep Rust files under 800 non-test lines; 1,500 is a hard cap.
+- Keep folders shaped by capability: `x.rs` beside two or more `x_*.rs` means move them into `x/`.
+- Put tests in a sibling `*_tests.rs` (wired with `#[cfg(test)] #[path = "x_tests.rs"] mod tests;`), and keep any test file under 1,000 lines.
+- In `lib.rs`, keep `mod` and `pub use` lists one item per line, sorted.
+
+## State
+
+- Behaviour with modes or phases (connection, handshake, multi-packet transfers, retries, effect playback) is an explicit state machine: one `enum State` whose variants carry only the data valid in them, and one `fn step(state, event) -> effects` that returns effects instead of performing them. No clusters of booleans and `Option`s whose combinations encode the mode.
+- Parse device bytes once at the boundary (`Packet::parse`) into typed values. Code past the boundary trusts the types.
+
+## Protocol work
+
+- Never send a write command whose meaning is unknown to a real keyboard. Reads (model ID) are safe. Writes must be ones the OEM software was seen sending, with the same framing.
+- Never flash firmware or send anything resembling a bootloader or firmware-update command.
+- A new protocol fact lands as three things together: the doc line in `docs/protocol/`, the encoder or parser in `aula-proto`, and a test built from captured bytes.
+
+## This repo may become public
+
+Before committing, run `git diff --cached | rg -n '/home/|/tmp/|\.ts\.net'` and keep these out:
+
+- secrets, tokens, passwords;
+- home folder and temp paths, machine names. Write repo-relative paths;
+- session IDs, chat links, agent handoff notes;
+- OEM binaries and decompiled OEM source. Commit the facts learned, the offsets and the scripts that extract them, not the vendor's code.
