@@ -3,7 +3,7 @@ use aula_proto::{PACKET_LEN, Packet, REPORT_ID, Rgb};
 /// Command bytes documented in `docs/protocol/wireless.md`. `aula raw`
 /// refuses anything else.
 pub const DOCUMENTED_COMMANDS: [u8; 3] = [
-    // Command::ModelId, Command::Hello, Command::Lighting.
+    // Command::ModelId, Command::Online, Command::Realtime.
     0x05, 0x07, 0x88,
 ];
 

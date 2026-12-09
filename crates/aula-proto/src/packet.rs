@@ -20,7 +20,7 @@ pub enum Command {
     /// Ask for the model ID. The reply carries it at byte 10.
     ModelId,
     /// Online (awake?) query.
-    Hello,
+    Online,
     /// Set the RGB palette table.
     SetRgbTable,
     /// Unsolicited event from the keyboard.
@@ -36,7 +36,7 @@ pub enum Command {
     /// Get status (battery).
     GetStatus,
     /// Realtime LED color data.
-    Lighting,
+    Realtime,
     /// A command byte this crate does not name yet.
     Other(u8),
 }
@@ -48,7 +48,7 @@ impl Command {
             Command::SetColors => 0x02,
             Command::SetLed => 0x04,
             Command::ModelId => 0x05,
-            Command::Hello => 0x07,
+            Command::Online => 0x07,
             Command::SetRgbTable => 0x09,
             Command::Event => 0x0a,
             Command::GetMatrix => 0x41,
@@ -56,7 +56,7 @@ impl Command {
             Command::GetLed => 0x44,
             Command::GetRgbTable => 0x49,
             Command::GetStatus => 0x4a,
-            Command::Lighting => 0x88,
+            Command::Realtime => 0x88,
             Command::Other(b) => b,
         }
     }
@@ -67,7 +67,7 @@ impl Command {
             0x02 => Command::SetColors,
             0x04 => Command::SetLed,
             0x05 => Command::ModelId,
-            0x07 => Command::Hello,
+            0x07 => Command::Online,
             0x09 => Command::SetRgbTable,
             0x0a => Command::Event,
             0x41 => Command::GetMatrix,
@@ -75,7 +75,7 @@ impl Command {
             0x44 => Command::GetLed,
             0x49 => Command::GetRgbTable,
             0x4a => Command::GetStatus,
-            0x88 => Command::Lighting,
+            0x88 => Command::Realtime,
             b => Command::Other(b),
         }
     }

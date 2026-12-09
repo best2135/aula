@@ -48,7 +48,7 @@ pub fn write_packets(command: Command, sub: u8, data: &[u8]) -> Vec<Packet> {
 /// Cuts realtime data into `0x88` packets. No acknowledgement is
 /// expected; the sender waits [`PACKET_GAP_MS`] before each packet.
 pub fn realtime_packets(sub: u8, data: &[u8]) -> Vec<Packet> {
-    write_packets(Command::Lighting, sub, data)
+    write_packets(Command::Realtime, sub, data)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

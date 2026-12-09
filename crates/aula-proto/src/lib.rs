@@ -6,8 +6,6 @@
 //! The wired `258a:010c` board carries 520-byte feature reports `0x06`.
 //! See `docs/protocol/wired.md` and the [`wired`] module.
 
-mod config;
-mod hello;
 mod keycodes;
 mod keymap;
 mod layout;
@@ -20,11 +18,6 @@ mod stream;
 mod transfer;
 pub mod wired;
 
-pub use config::config_query;
-pub use config::config_write;
-pub use config::reassemble_stream;
-pub use hello::hello_query;
-pub use hello::hello_ready;
 pub use keycodes::COMMAND_PRESETS;
 pub use keycodes::FN_TYPE;
 pub use keycodes::HID_USAGES;
@@ -90,6 +83,7 @@ pub use settings::SleepTimer;
 pub use status::Event;
 pub use status::Online;
 pub use status::Status;
+pub use status::online_query;
 pub use stream::Frame;
 pub use stream::Plan;
 pub use stream::PlanKind;

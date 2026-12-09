@@ -6,7 +6,7 @@ use crate::packet::Packet;
 const PER_KEY: u8 = 0x10;
 /// Sub-mode nibble for one color on the whole keyboard.
 const SOLID: u8 = 0x20;
-/// A per-key group's key count is one byte.
+/// A per-key group's LED index count is one byte.
 const MAX_GROUP: usize = u8::MAX as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -24,18 +24,20 @@ impl Rgb {
 
 /// One color on every key.
 pub fn solid(c: Rgb) -> Packet {
-    Packet::new(Command::Lighting, 1, 0, SOLID | 3, &[c.r, c.g, c.b])
+    Packet::new(Command::Realtime, 1, 0, SOLID | 3, &[c.r, c.g, c.b])
 }
 
 /// Per-key colors. Each group is a color and the LED indexes that take
-/// it (not HID usage IDs; on the F99, U is index 44).
+/// it. The indexes are LED indexes, not HID usage IDs: U is LED index
+/// 44 (`0x2c`) on the F75 and the F99, where its HID usage is `0x18`.
 ///
-/// The groups are serialized as `R G B count key..` and the stream is cut into
-/// 14-byte packets. A group with more than 255 keys is split.
+/// The groups are serialized as `R G B count led_index..` and the stream
+/// is cut into 14-byte packets. A group with more than 255 LED indexes
+/// is split.
 pub fn per_key<'a>(groups: impl IntoIterator<Item = (Rgb, &'a [u8])>) -> Vec<Packet> {
     let mut stream = Vec::new();
-    for (c, keys) in groups {
-        for chunk in keys.chunks(MAX_GROUP) {
+    for (c, led_indexes) in groups {
+        for chunk in led_indexes.chunks(MAX_GROUP) {
             stream.extend_from_slice(&[c.r, c.g, c.b, chunk.len() as u8]);
             stream.extend_from_slice(chunk);
         }
@@ -47,7 +49,7 @@ pub fn per_key<'a>(groups: impl IntoIterator<Item = (Rgb, &'a [u8])>) -> Vec<Pac
         .enumerate()
         .map(|(i, p)| {
             Packet::new(
-                Command::Lighting,
+                Command::Realtime,
                 total,
                 i as u8,
                 PER_KEY | p.len() as u8,

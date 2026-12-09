@@ -27,6 +27,46 @@ fn f75_model_reply_parses() {
 }
 
 #[test]
+fn every_named_command_byte_round_trips() {
+    // One variant per named byte, in both directions.
+    let named = [
+        (Command::SetMatrix, 0x01),
+        (Command::SetColors, 0x02),
+        (Command::SetLed, 0x04),
+        (Command::ModelId, 0x05),
+        (Command::Online, 0x07),
+        (Command::SetRgbTable, 0x09),
+        (Command::Event, 0x0a),
+        (Command::GetMatrix, 0x41),
+        (Command::GetColors, 0x42),
+        (Command::GetLed, 0x44),
+        (Command::GetRgbTable, 0x49),
+        (Command::GetStatus, 0x4a),
+        (Command::Realtime, 0x88),
+    ];
+    for (command, byte) in named {
+        assert_eq!(command.byte(), byte);
+        assert_eq!(Command::from_byte(byte), command);
+        assert_eq!(Command::from_byte(byte).byte(), byte);
+    }
+    // Unnamed bytes keep their value.
+    assert_eq!(Command::from_byte(0x03), Command::Other(0x03));
+    assert_eq!(Command::Other(0x03).byte(), 0x03);
+    // Set/get pairs differ only in bit 6.
+    for set in [
+        Command::SetMatrix,
+        Command::SetColors,
+        Command::SetLed,
+        Command::SetRgbTable,
+    ] {
+        let get = set.get_partner().unwrap();
+        assert_eq!(get.byte(), set.byte() | 0x40);
+        assert!(get.is_get());
+        assert!(!set.is_get());
+    }
+}
+
+#[test]
 fn parse_rejects_bad_checksum() {
     let mut reply = hex("13 05 01 00 0a 03 00 00 00 00 cd 01 00 00 00 00 00 00 00 f4");
     reply[19] = 0;

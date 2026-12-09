@@ -244,7 +244,7 @@ fn write_packets_chunk_fields() {
 fn realtime_packets_and_groups() {
     let packets = realtime_packets(REALTIME_SOLID, &[0xff, 0, 0]);
     assert_eq!(packets.len(), 1);
-    assert_eq!(packets[0].command(), Command::Lighting);
+    assert_eq!(packets[0].command(), Command::Realtime);
     assert_eq!(packets[0].byte4(), 0x23);
     assert_eq!(&packets[0].payload()[..3], &[0xff, 0, 0]);
 
@@ -258,4 +258,109 @@ fn realtime_packets_and_groups() {
     assert_eq!(err, GroupsError::TooLarge(4 + 250));
     assert_eq!(PACKET_GAP_MS, 10);
     assert_eq!(RT_MAX, 200);
+}
+
+// F99 capture fixtures formerly behind `config_query` / `config_write` /
+// `reassemble_stream`, re-pointed at the transfer state machines. The
+// captures prove the same framing the F75 spec describes: one empty
+// request packet, a 128-byte multi-packet reply, and a write whose
+// every packet is echoed back byte-identical.
+
+#[test]
+fn f99_config_query_matches_capture() {
+    // F99-handshake.pcapng frame 113; the same bytes in every capture
+    // that reads the configuration.
+    assert_eq!(
+        get_request(Command::GetLed, 0).bytes().as_slice(),
+        &unhex("13 44 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 58")[..]
+    );
+}
+
+#[test]
+fn f99_config_read_reply_reassembles_to_128_bytes() {
+    // F99-handshake.pcapng frames 115-133.
+    let reply = [
+        "13 44 0a 00 0e 00 03 03 01 00 00 04 04 07 00 15 20 02 00 bc",
+        "13 44 0a 01 0e 01 00 00 00 01 00 02 01 00 ff 0a 00 00 00 7e",
+        "13 44 0a 02 0e 03 06 00 00 00 00 00 00 00 00 00 00 00 00 7a",
+        "13 44 0a 03 0e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 72",
+        "13 44 0a 04 0e ff ff 04 47 04 47 04 47 04 47 04 47 04 47 33",
+        "13 44 0a 05 0e 04 47 04 47 04 47 04 47 04 47 04 47 04 47 81",
+        "13 44 0a 06 0e 04 47 04 47 04 47 04 37 04 37 04 37 04 37 42",
+        "13 44 0a 07 0e 07 47 07 47 07 44 07 44 07 44 07 44 07 44 89",
+        "13 44 0a 08 0e 07 44 07 44 04 04 04 04 04 34 04 04 04 04 65",
+        "13 44 0a 09 02 5a a5 00 0a 01 22 17 00 02 01 28 00 2c 33 39",
+    ];
+    let mut state = start_read();
+    for hex in reply {
+        let (next, effects) = read_step(state, ReadEvent::Reply(pkt(hex)));
+        assert!(effects.is_empty());
+        state = next;
+    }
+    match state {
+        ReadState::Done(stream) => {
+            assert_eq!(stream.len(), 128);
+            assert_eq!(
+                &stream[..14],
+                unhex("00 03 03 01 00 00 04 04 07 00 15 20 02 00").as_slice()
+            );
+            assert_eq!(&stream[126..], &[0x5a, 0xa5]);
+            assert!(crate::LedBlock::parse(&stream).is_ok());
+        }
+        other => panic!("expected Done, got {other:?}"),
+    }
+}
+
+#[test]
+fn f99_config_write_echoes_per_packet() {
+    // F99-7-keys-red.pcapng frames 157-193, first write round.
+    let stream = unhex(
+        "00 03 03 01 00 00 04 04 07 01 15 20 02 00 \
+         01 00 00 00 01 00 02 01 00 ff 0a 00 00 00 \
+         03 06 00 00 00 00 00 00 00 00 00 00 00 00 \
+         00 00 00 00 00 00 00 00 00 00 00 00 00 00 \
+         ff ff 04 47 04 47 04 47 04 47 04 47 04 47 \
+         04 47 04 47 04 47 04 47 04 47 04 47 04 47 \
+         04 47 04 47 04 47 04 47 04 37 04 37 04 37 \
+         04 37 01 47 07 47 07 44 07 44 07 44 07 44 \
+         07 44 07 44 07 44 04 00 04 04 04 34 04 04 \
+         5a a5",
+    );
+    let expected = write_packets(Command::SetLed, 0, &stream);
+    assert_eq!(expected.len(), 10);
+    assert_eq!(
+        expected[0].bytes().as_slice(),
+        unhex("13 04 0a 00 0e 00 03 03 01 00 00 04 04 07 01 15 20 02 00 7d").as_slice()
+    );
+    assert_eq!(
+        expected[9].bytes().as_slice(),
+        unhex("13 04 0a 09 02 5a a5 00 00 00 00 00 00 00 00 00 00 00 00 2b").as_slice()
+    );
+
+    // The device echoes each written packet back byte-identical; feeding
+    // each sent packet back must advance the write to the next packet.
+    let (mut state, effects) = write_step(
+        WriteState::Idle,
+        WriteEvent::Start {
+            command: Command::SetLed,
+            sub: 0,
+            data: stream,
+        },
+    );
+    assert_eq!(effects.len(), 1);
+    let mut sent = effects[0];
+    for (i, want) in expected.iter().enumerate() {
+        match sent {
+            WriteEffect::Send(p) => assert_eq!(&p, want, "packet {i}"),
+        }
+        let (next, effects) = write_step(state, WriteEvent::Reply(*want));
+        state = next;
+        if i + 1 < expected.len() {
+            assert_eq!(effects.len(), 1, "packet {i}");
+            sent = effects[0];
+        } else {
+            assert!(effects.is_empty());
+        }
+    }
+    assert_eq!(state, WriteState::Done);
 }
