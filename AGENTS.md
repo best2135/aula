@@ -5,6 +5,7 @@ Linux configurator for the AULA F75 keyboard, in Rust. The UI is built on Rune (
 ## Layout
 
 - `crates/aula-proto`: the wire protocol. Packet framing, checksums, commands, typed models. No I/O, no allocation in hot paths beyond what a message needs. Every byte layout here has a test built from a real capture.
+- `crates/aula-audio`: captures the default sink's monitor (through pipewire-pulse) and reports 16 smoothed frequency bands for lighting effects that react to output audio. Pure analysis (`Spectrum`) is separate from capture (`AudioSource`).
 - `crates/aula-hid` (planned): Linux transport. Finds the keyboard through sysfs `hidraw` nodes by VID, PID and HID usage page, and sends and receives `aula-proto` packets.
 - `crates/aula-cli` (planned): the `aula` command for probing and scripting the keyboard.
 - `app/` (planned): the Rune desktop app.
@@ -12,7 +13,7 @@ Linux configurator for the AULA F75 keyboard, in Rust. The UI is built on Rune (
 - `research/`: notes behind decisions, reverse-engineering logs, tool scripts. Raw captures live in `research/captures/` with a README per capture saying what was clicked.
 - `tools/`: scripts that do or prove a step (capture decoders, packet diffing).
 
-Layering: `aula-proto` depends on nothing in this repo. `aula-hid` depends on `aula-proto`. `aula-cli` and `app` depend on both.
+Layering: `aula-proto` depends on nothing in this repo. `aula-hid` depends on `aula-proto`. `aula-cli` and `app` depend on both. `aula-audio` depends on nothing in this repo.
 
 ## Devices
 
