@@ -3,12 +3,18 @@ mod parse;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use aula_engine::{Config, EngineHandle, Stats};
+use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
 use aula_proto::{Model, Packet, model_query, per_key, solid};
 use clap::{Parser, Subcommand};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
+/// Default frame rate for `aula play`, matching `aula_engine::Config`.
+const DEFAULT_FPS: u32 = 30;
+/// Default inter-packet gap for `aula play`, matching `aula_engine::Config`.
+const DEFAULT_GAP_MS: u64 = 0;
 
 #[derive(Parser)]
 #[command(name = "aula", about = "Probe and light an AULA F75/F99 keyboard")]
@@ -41,6 +47,25 @@ enum Command {
         /// Packet bytes in hex, one argument or several.
         hex: Vec<String>,
     },
+    /// Play a lighting effect, streaming frames to the keyboard.
+    /// See `aula effects` for effect ids. Runs until Ctrl-C, or for
+    /// `--seconds` if given, printing per-second stats either way.
+    Play {
+        /// Effect id, e.g. `rainbow_wave` or `static`.
+        effect: String,
+        /// Target frame rate.
+        #[arg(long, default_value_t = DEFAULT_FPS)]
+        fps: u32,
+        /// Sleep between packets of one frame, in milliseconds.
+        #[arg(long = "gap-ms", default_value_t = DEFAULT_GAP_MS)]
+        gap_ms: u64,
+        /// Stop after this many seconds. 0 (the default) runs until
+        /// Ctrl-C.
+        #[arg(long, default_value_t = 0)]
+        seconds: u64,
+    },
+    /// List effects and their parameters.
+    Effects,
 }
 
 /// The outcome of a command that talks to the keyboard.
@@ -130,6 +155,126 @@ fn observe_reply(conn: &Connection) -> Result<(), RunError> {
     }
 }
 
+fn format_param_value(value: &ParamValue) -> String {
+    match value {
+        ParamValue::Float(v) => format!("{v}"),
+        ParamValue::Int(v) => format!("{v}"),
+        ParamValue::Bool(v) => format!("{v}"),
+        ParamValue::Color(c) => format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b),
+    }
+}
+
+fn print_param(param: &ParamDescriptor) {
+    let range = match param.kind {
+        aula_fx::ParamKind::Float | aula_fx::ParamKind::Int => {
+            format!(" ({}..={})", param.min, param.max)
+        }
+        aula_fx::ParamKind::Bool | aula_fx::ParamKind::Color => String::new(),
+    };
+    println!(
+        "  {} [{:?}]{range} = {}",
+        param.name,
+        param.kind,
+        format_param_value(&param.default)
+    );
+}
+
+fn run_effects() -> Result<(), RunError> {
+    for spec in SPECS {
+        println!("{} ({})", spec.id, spec.name);
+        for param in spec.params {
+            print_param(param);
+        }
+    }
+    println!("master (all effects)");
+    for param in MASTER_PARAMS {
+        print_param(param);
+    }
+    Ok(())
+}
+
+fn stats_delta(now: &Stats, before: &Stats) -> Stats {
+    Stats {
+        frames_rendered: now.frames_rendered - before.frames_rendered,
+        packets_sent: now.packets_sent - before.packets_sent,
+        send_errors: now.send_errors - before.send_errors,
+        plans_nothing: now.plans_nothing - before.plans_nothing,
+        plans_delta: now.plans_delta - before.plans_delta,
+        plans_keyframe: now.plans_keyframe - before.plans_keyframe,
+        plans_solid: now.plans_solid - before.plans_solid,
+    }
+}
+
+fn run_play(effect: &str, fps: u32, gap_ms: u64, seconds: u64) -> Result<(), RunError> {
+    // Accept `rainbow-wave` as well as the catalog id `rainbow_wave`.
+    let id = effect.replace('-', "_");
+    let Some(spec) = Effect::spec(&id) else {
+        let known: Vec<&str> = SPECS.iter().map(|s| s.id).collect();
+        return Err(format!(
+            "unknown effect {effect:?}; known effects: {}",
+            known.join(", ")
+        )
+        .into());
+    };
+    let config = Config {
+        effect: (spec.make)(),
+        fps,
+        gap: Duration::from_millis(gap_ms),
+        ..Config::default()
+    };
+    let handle = EngineHandle::start(config);
+    if seconds > 0 {
+        println!(
+            "playing {} for {seconds}s at fps={fps} gap={gap_ms}ms",
+            spec.id
+        );
+    } else {
+        println!(
+            "playing {} at fps={fps} gap={gap_ms}ms (Ctrl-C to stop)",
+            spec.id
+        );
+    }
+    let started = std::time::Instant::now();
+    let mut before = handle.stats();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let now = handle.stats();
+        let delta = stats_delta(&now, &before);
+        before = now;
+        let avg = if delta.frames_rendered > 0 {
+            delta.packets_sent as f64 / delta.frames_rendered as f64
+        } else {
+            0.0
+        };
+        println!(
+            "t={:>3}s frames={} packets={} errors={} avg_packets_per_frame={avg:.2} \
+             plans[nothing={} delta={} keyframe={} solid={}] state={:?}",
+            started.elapsed().as_secs(),
+            delta.frames_rendered,
+            delta.packets_sent,
+            delta.send_errors,
+            delta.plans_nothing,
+            delta.plans_delta,
+            delta.plans_keyframe,
+            delta.plans_solid,
+            handle.status(),
+        );
+        if seconds > 0 && started.elapsed().as_secs() >= seconds {
+            break;
+        }
+    }
+    let total = handle.stats();
+    println!(
+        "done frames={} packets={} send_errors={} state={:?}",
+        total.frames_rendered,
+        total.packets_sent,
+        total.send_errors,
+        handle.status(),
+    );
+    drop(handle);
+    Ok(())
+}
+
 fn run(command: Command) -> Result<(), RunError> {
     match command {
         Command::List => {
@@ -187,5 +332,12 @@ fn run(command: Command) -> Result<(), RunError> {
             print_device(conn.info());
             send_and_observe(&conn, &packet)
         }
+        Command::Play {
+            effect,
+            fps,
+            gap_ms,
+            seconds,
+        } => run_play(&effect, fps, gap_ms, seconds),
+        Command::Effects => run_effects(),
     }
 }

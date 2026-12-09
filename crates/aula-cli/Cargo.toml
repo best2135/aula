@@ -10,6 +10,8 @@ name = "aula"
 path = "src/main.rs"
 
 [dependencies]
+aula-engine = { path = "../aula-engine" }
+aula-fx = { path = "../aula-fx" }
 aula-hid = { path = "../aula-hid" }
 aula-proto = { path = "../aula-proto" }
 clap = { version = "4", features = ["derive"] }

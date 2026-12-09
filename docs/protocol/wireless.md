@@ -337,14 +337,12 @@ once just before its first real frame.
 While an effect runs, the OEM software streams `0x88` messages
 back to back and sends nothing else on the vendor channel between
 them. Rates seen, median time between message starts:
-
 | Capture | Mode | Interval | Packets in a message |
 |---|---|---|---|
 | `F99-1-key-letter-u-rainbow` | per-key, 1 key | 31.5 ms | 1 |
 | `F99-red-full-keyboard-breathing` | solid | 33.4 ms | 1 |
 | `F99-red-sound-waves` | per-key | 47.4 ms | 1-2 |
 | `F99-7-keys-colorful-starts-with-blue` | per-key | 62.5 ms | mostly 3 |
-
 Packets inside one message go out about 10.5 ms apart. The
 sound-wave stream is about 21 messages, or 37 packets, per second.
 When no effect is running but a frame has been sent, the OEM
@@ -354,12 +352,9 @@ in the seven-keys-red capture. Merge requests !3026 and !3027 say
 direct mode needs this steady stream or the keyboard reverts to
 its built-in lighting; the captures show the resend pattern but
 not the timeout.
-
 Evidence: `capture`. Rates and repeats per capture are in
 `research/captures/openrgb-f99/README.md`.
-
 ### `0x44` configuration read and `0x04` write
-
 The read is one empty packet, `13 44 01 00 00 ..00 58`. The reply
 is a stream under the same command: 10 packets, 128 payload
 bytes, the last packet carrying 2 bytes, `5a a5`. The OEM
@@ -373,12 +368,9 @@ only at the last frame of the capture. The first write changes
 stream byte 10 from `12` (as read) to `15`; the next read
 returns `15`, and the second write sends it back unchanged.
 The rest of the stream layout is unexplained.
-
 Evidence: `capture`. `F99-handshake.pcapng` frames 113-171;
 `F99-7-keys-red.pcapng` frames 135-195 and 311-371.
-
 ### `0x02` stream write
-
 After each `0x04` write in the seven-keys-red capture, the OEM
 software writes a 384-byte stream under `0x02`: 28 packets, the
 last carrying 6 bytes. Each packet is echoed back byte-identical
@@ -386,9 +378,55 @@ last carrying 6 bytes. Each packet is echoed back byte-identical
 The first round's bytes are `00` and `ff` only, the second adds
 `be`. A `0x0a` notification with payload `07 00 00 00` follows.
 What the stream holds is unknown.
-
 Evidence: `capture`. `F99-7-keys-red.pcapng` frames 197-309 and
 373-489.
+## Throughput
+Evidence: `confirmed` on a real F75 over the 2.4G dongle, measured
+host-side with `aula play rainbow_wave` (alias `rainbow-wave`), 8 s per
+run. `rainbow_wave` recolors every key every frame, so the planner
+sends about 29 packets per frame throughout (deltas, with a keyframe
+every 2 s). "Achieved fps" is frames rendered in the 8 s; the loop
+drops missed intervals rather than bursting, so a shortfall means the
+packet pacing, not the renderer, is the bottleneck.
+| Target fps | Gap (ms) | Achieved fps | Packets/s sent | Avg packets/frame | Send errors |
+|---|---|---|---|---|---|
+| 15 | 0 | 15.0 | 434 | 28.9 | 0 |
+| 15 | 2 | 15.0 | 433 | 28.8 | 0 |
+| 15 | 5 | 6.9 | 196 | 28.5 | 0 |
+| 15 | 10 | 3.5 | 101 | 28.7 | 0 |
+| 30 | 0 | 29.9 | 863 | 28.9 | 0 |
+| 30 | 2 | 13.8 | 395 | 28.7 | 0 |
+| 30 | 5 | 6.3 | 180 | 28.8 | 0 |
+| 30 | 10 | 3.5 | 100 | 28.6 | 0 |
+| 60 | 0 | 59.8 | 1717 | 28.7 | 0 |
+| 60 | 2 | 15.9 | 455 | 28.7 | 0 |
+| 60 | 5 | 6.9 | 196 | 28.5 | 0 |
+| 60 | 10 | 3.5 | 98 | 28.1 | 0 |
+- The hidraw write never failed and never observably blocked: about
+  41,000 packets across the matrix and not one write error. With a
+  zero gap the loop sustained the full 60 fps target (about 1,717
+  packets/s), so the host write path is not the bottleneck at any
+  rate tried here.
+- A nonzero gap caps the rate at roughly `1000 / gap` packets/s
+  (about 455/s at 2 ms, 196/s at 5 ms, 100/s at 10 ms), which for a
+  ~29-packet frame means about 16, 7 and 3.5 fps respectively.
+- `aula play static` at 30 fps sent 4 packets in 8 s: the first frame
+  as one solid packet, then nothing but the planner's 2 s keyframe
+  resend (one solid packet each in seconds 1, 3, 5 and 7). Steady
+  effects cost essentially no bandwidth.
+- Caveat: `0x88` has no acknowledgement, so these numbers confirm
+  the host and dongle accept writes at these rates, not that every
+  packet reached the keyboard over RF or what the LEDs showed; the
+  LEDs were not observable from the host side during the runs.
+Defaults chosen from this table: 30 fps with a 0 ms gap (the
+`aula-engine` `Config` default and the `aula play` defaults). It is
+the only measured combination besides lower targets that holds its
+frame rate for a full-frame effect, it sustains about 863
+packets/s against a demonstrated ~1,717 packets/s with no errors —
+roughly 2x headroom — and a 2 ms gap would halve a `rainbow_wave`
+to about 14 fps. Raise the gap (`--gap-ms`) for a gentler stream;
+the planner's 2 s keyframe bounds the visible damage from any
+packet the RF link drops.
 
 ## Open questions
 

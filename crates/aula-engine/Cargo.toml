@@ -1,0 +1,16 @@
+[package]
+name = "aula-engine"
+description = "Runtime loop that renders lighting effects and streams them to the AULA F75 over the 2.4G dongle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aula-audio = { path = "../aula-audio" }
+aula-fx = { path = "../aula-fx" }
+aula-hid = { path = "../aula-hid" }
+aula-input = { path = "../aula-input" }
+aula-proto = { path = "../aula-proto" }
+
+[lints]
+workspace = true
