@@ -165,10 +165,13 @@ The F99 captures confirm the per-packet wait for `0x04` and `0x02`: the keyboard
 |---|---|---|
 | `0x1` | Color groups: `R G B count led*count`, repeated | Per-LED colors, by LED index (see keymap) |
 | `0x2` | `R G B` | One color on every key |
+| `0x0` | Planar whole frame: all R, then G, then B planes, 378 bytes | Sibling-device branch only (`decompiled`, [oem/lighting.md](oem/lighting.md)): taken when a device-impl flag the F75 subclass constructors do not set equals 1. Not the F75 path |
 
-A realtime frame's encoded groups must not exceed 200 bytes (`RT_MAX` in the source). Black keys may be omitted from the groups.
+A realtime frame's encoded groups must not exceed 200 bytes (`RT_MAX` in the source). Black keys may be omitted from the groups. `decompiled`: the OEM music renderer truncates a built frame to 200 bytes if it exceeds that (which can cut a group short), and emits groups in first-appearance colour order over key-record order.
 
 The F99 captures use the same stream. Sub-mode `0x1` cuts the group stream into 14-byte packets, and the key bytes are LED indexes, `0x00` to `0x70` on the F99, not HID usage IDs. In the one-key capture the only key byte ever sent is `0x2c`, and the capture is named for the letter U; the F99 layout puts U at LED index 44 (`0x2c`), as does the F75 layout in [keycodes.md](keycodes.md). A group with count 0 also appears, as one `ff0000` group with no keys: the handshake capture sends it 16 times in a row, and the sound-wave capture sends it once just before its first real frame.
+
+`decompiled` confirms the key-byte reading for the F75 path ([oem/lighting.md](oem/lighting.md)): sub-`0x1` key bytes are the key record's LED index, not HID usage IDs and not key-record ordinals. Any reading of byte `0x2c` as the HID Space usage is wrong for this stream — on the F75, Space is LED 35 and U is LED 44 = `0x2c`, which fits the capture's name. Sub-`0x2` is a plain 3-byte `R G B` (channel-permuted by `RGBIndex`), also used as a 3-zero-byte keepalive/clear when a frame builds no groups. The sub-mode nibble is a wireless-transport feature: wired realtime is cmd `0x08` sub 0 always (see [wired.md](wired.md)).
 
 ```
 13 88 01 00 23 ff 00 00 .. be      solid red
@@ -176,9 +179,9 @@ The F99 captures use the same stream. Sub-mode `0x1` cuts the group stream into 
 13 88 02 01 11 2c 00 .. db
 ```
 
-Evidence: `capture` from the F99 captures; `aula-proto` rebuilds these bytes exactly. Realtime frames are live only. The source restores the firmware effect afterwards by writing the LED settings block back. Evidence: `third-party`.
+Evidence: `capture` from the F99 captures; `aula-proto` rebuilds these bytes exactly. Realtime frames are live only. The source restores the firmware effect afterwards by writing the LED settings block back. Evidence: `third-party`. `decompiled` ([oem/lighting.md](oem/lighting.md)): the OEM's ApplySetting sets a pause flag (while set, `0x88` sends are no-op successes), sleeps 200 ms, re-reads/patches/rewrites the LED block, sleeps 50 ms, then clears the flag.
 
-While an effect runs, the OEM software streams `0x88` messages back to back and sends nothing else on the vendor channel between them. Rates seen, median time between message starts:
+In the F99 captures, while an effect runs the OEM software streams `0x88` messages back to back and sends nothing else on the vendor channel between them. Rates seen, median time between message starts:
 
 | Capture | Mode | Interval | Packets in a message |
 |---|---|---|---|
@@ -191,18 +194,22 @@ Packets inside one message go out about 10.5 ms apart. The sound-wave stream is 
 
 Evidence: `capture`. Rates and repeats per capture are in `research/captures/openrgb-f99/README.md`.
 
+`decompiled` contradiction, kept beside the captures ([oem/lighting.md](oem/lighting.md)): in the F75 (`CDevG5KB`/`CDev3632`) code there is **no `0x88` sender for plain firmware effects** — effect preview is screen-only (no `SetRealData` call in the preview builder) and effect selection writes the firmware block via ApplySetting. The only `SetRealData` caller on the F75 path is the music renderer. So the F99 breathing/effect streams above must come from a different device class in the same binary (e.g. `CDev916KB`); unresolved. Do not read the F99 capture stream as F75 OEM behaviour for plain effects.
+
+Music modes `tc_music_mode1..11` are app-side animation styles, not firmware modes: no mode byte, slot or palette is involved (`decompiled`). The music renderer loads host-side ET movement groups, maps audio bands onto key groups, and streams per-key colours as `0x88` sub-1 groups (LED-index key bytes) or a sub-2 solid colour (`decompiled`). The name loader loads modes 1–10; mode 11 ("Paoma") is defined in the strings but not loaded by it.
+
 ## LED settings block (`0x44` get / `0x04` set)
 
-128 bytes. Layout `confirmed` on a real F75 for the named fields. The OEM builder (`decompiled`, [oem/settings.md](oem/settings.md)) is a read-modify-write client: it reads the block, checks the `5a a5` footer (retrying up to 5 times), rewrites only the named fields below, and writes the block back — every other byte is preserved from the read-back. The third-party source does the same read/write-whole-block flow. Named-field meanings that follow are `decompiled` unless marked `confirmed`/`related`.
+128 bytes. Layout `confirmed` on a real F75 for the named fields. The OEM builder (`decompiled`, [oem/settings.md](oem/settings.md) and [oem/lighting.md](oem/lighting.md)) is a read-modify-write client: it reads the block, checks the `5a a5` footer (retrying up to 5 times), rewrites only the named fields below, and writes the whole 128-byte block back — every other byte is preserved from the read-back. The third-party source does the same read/write-whole-block flow. Named-field meanings that follow are `decompiled` unless marked `confirmed`/`related`.
 
 | Offset | Size | Meaning |
 |---|---|---|
 | `0x00`–`0x02` | 3 | Not named by the OEM builder; preserved. (`related` claims polling rate at `0x01` from a sibling model — unconfirmed for the F75; the OEM keyboard parser has no polling setting. Do not write byte `0x01` to change polling.) |
 | `0x03` | 1 | Debounce value, written when `ShowDebounce != 0` (`decompiled`). Stored byte is a zero-based stage index; the dialog displays value + 1. All F75 rows set `ShowDebounce=0x04000101` (`data`), but no bit inside that dword is tested in the code searched |
 | `0x04`–`0x08` | 5 | Not named; preserved |
-| `0x09` | 1 | Custom flag: `1` when the current effect is the device's self-define effect, else `0` (`decompiled`) |
-| `0x0a` | 1 | Lighting mode (effect ID table below), looked up in the device effect table (`decompiled`) |
-| `0x0b` | 1 | `StartGp` poke: KB.ini value (default 32) plus the settings byte after the effect index (`decompiled`). Neither F75 row sets `StartGp` (`data`) |
+| `0x09` | 1 | Custom flag: `1` iff the selected UI index equals `GaoshouIndex` (18 on the F75, `data`), else `0` (`decompiled`, [oem/lighting.md](oem/lighting.md)). The third-party rule (flag = mode byte 21) gives the same bytes on the F75, because UI 19's hardware byte is 21 — same result, different mechanism |
+| `0x0a` | 1 | Lighting mode (effect ID table below): the `LedOpt` hardware byte for the selected UI entry (`decompiled`) |
+| `0x0b` | 1 | `StartGp + GaoshouGroupIndex` (char addition): the Gaoshou group base, **not** a direction byte (`decompiled`, [oem/lighting.md](oem/lighting.md)). `StartGp` defaults to `0x20` and no F75 row sets it (`data`); group 0 therefore writes `0x20`, matching the `confirmed` readback value |
 | `0x0c`–`0x0e` | 3 | Not named; preserved |
 | `0x0f` | 1 | Not named; preserved. (`related` claims Windows-key lock here — the OEM builder does not write it for the F75; Lock Win is an assignable key function, not a config byte. Unconfirmed.) |
 | `0x10`–`0x11` | 2 | Not named; preserved |
@@ -217,11 +224,11 @@ Evidence: `capture`. Rates and repeats per capture are in `research/captures/ope
 | `0x20`–`0x31` | 18 | Not named; preserved |
 | `0x32`–`0x35` | 4 | Second side-light block, written only under the side-LED gate (first branch); preserved on F75 (`decompiled`) |
 | `0x36`–`0x37` | 2 | Not named; preserved |
-| `0x38`–`0x39` | 2 | Constant `ff ff` separator written immediately before the effect slots (`decompiled`) |
-| `0x3a` | 38+ | Effect slots, 2 bytes each from `0x3a` (below). The builder writes one pair per runtime effect entry and preserves the rest, so pairs at `0x60` and beyond in a real block are a mix of written slots (if the count reaches them) and preserved firmware values; the F75 count was not pinned down (`decompiled`) |
+| `0x38`–`0x39` | 2 | Always `ff ff`, written on every save immediately before the effect slots (`decompiled`, [oem/lighting.md](oem/lighting.md)) |
+| `0x3a` | 38+ | Effect slots, 2 bytes each from `0x3a` (below). **The OEM writes only slots 0–15 on the F75** (`decompiled`): the count is a CLedDlg-init side effect — 20 non-empty `tc_kb_led` names minus the 4 `LedMask=0x22120`-hidden entries (UI 6, 9, 14, 18) = 16. Slots 16–19 (Blossoming, Storm, Self-define, OFF) are never written by this app on the F75; they keep whatever the preceding `0x44` read returned. Pairs at `0x60`+ in a real block are therefore preserved firmware values, not OEM-written slots |
 | `0x7e` | 2 | Footer magic: `5a a5`. Checked on load, not written by the builder (`decompiled`) |
 
-The source refuses a block whose footer is not `5a a5`. Setting the mode also sets the custom flag: `1` for mode `21`, `0` otherwise. No direction field exists in the source's block; brightness and speed live only in the slots.
+The source refuses a block whose footer is not `5a a5`. Setting the mode also sets the custom flag: the third-party source uses `1` for mode `21`, `0` otherwise, while the OEM builder compares the selected UI index against `GaoshouIndex` (see `0x09` above) — identical bytes on the F75. No direction field exists in the F75 block: `0x0b` is the Gaoshou group base, and the OEM F75 writer never reads the `LedOpt` direction column (a sibling device class does; that does not transfer). Brightness and speed live only in the slots.
 
 In the F99 captures the `0x44` read is one empty packet, `13 44 01 00 00 ..00 58`. The reply is 10 packets carrying the same 128 bytes, the last packet carrying 2 bytes, `5a a5`. The OEM software then writes a 128-byte stream back under `0x04`, cut into packets the same way, and each packet is echoed (see Writes). The first write changes stream byte 10 from `12` (as read) to `15`; the next read returns `15`, and the second write sends it back unchanged. Byte 10 is the mode byte in the layout above. Evidence: `capture` (`F99-handshake.pcapng` frames 113-171; `F99-7-keys-red.pcapng` frames 135-195 and 311-371); the layout itself is `confirmed` on the F75, `third-party` for the write-back flow.
 
@@ -236,34 +243,34 @@ At `0x3a`, two bytes per slot, in source effect order (slot table below):
 
 Color index `7` means multicolor and has no palette entry of its own.
 
-`decompiled` ([oem/settings.md](oem/settings.md)): brightness and speed bytes are hardware values translated through the `LightHW`/`SpeedHW` tables, not UI slider positions; the colour nibble is masked to the low nibble, and when an effect entry's random-colour flag is set the nibble comes from the `RandomVal` device field (KB.ini default 7) instead of the entry.
+`decompiled` ([oem/settings.md](oem/settings.md), [oem/lighting.md](oem/lighting.md)): brightness and speed bytes are hardware values translated through the `LightHW`/`SpeedHW` tables, not UI slider positions (on the F75 both lists are the identity `0..9` / `0..4`, `data`, so index, UI value and hardware byte coincide); the colour nibble is masked to the low nibble, and when an effect entry's random-colour flag is set the nibble comes from the `RandomVal` device field (KB.ini default 7) instead of the entry. Only the first 16 slots are written by the OEM on the F75 (see `0x3a` above); slots 16–19 in a read-back block are firmware defaults the OEM preserved, not OEM values — e.g. the factory slot 14 read-back (brightness 2, speed 3) is not the OEM fresh-profile default (brightness index 9, speed index 4).
 
 ### Effects
 
 | Mode | Slot | Name | Speed | Color | Multi | Notes |
 |---|---|---|---|---|---|---|
-| 0 | – | Off | – | – | – | No slot |
+| 0 | 19 | Off | – | – | – | OEM `LedOpt20` entry 19 sits at `0x60`, beyond the 16 slots the OEM writes — preserved from the device, never written by the OEM app on the F75 (`decompiled`, [oem/lighting.md](oem/lighting.md)) |
 | 1 | 0 | Static | no | yes | yes | Fixed color |
 | 2 | 1 | Breathing | yes | yes | yes | |
 | 3 | 2 | Rainbow | yes | no | no | |
 | 4 | 3 | Flash away | yes | yes | yes | |
 | 5 | 4 | Raindrops | yes | yes | yes | |
-| 6 | 5 | Rainbow wheel | yes | yes | yes | |
+| 6 | 5 | Rainbow wheel | yes | yes | yes | Offered by the third-party source, but the OEM masks UI 6 out (`LedMask` bit 5) while still writing slot 5 (`decompiled`) |
 | 7 | 6 | Ripples | yes | yes | yes | |
 | 8 | 7 | Twinkling stars | yes | yes | yes | |
-| 9 | 8 | Shadow | unknown | unknown | unknown | Source marks it missing; it does not offer it |
+| 9 | 8 | Shadow | unknown | unknown | unknown | Source marks it missing; it does not offer it. OEM also masks UI 9 (`LedMask` bit 9) but writes slot 8 |
 | 10 | 9 | Snake | yes | yes | yes | |
 | 11 | 10 | Neon stream | yes | yes | yes | |
 | 12 | 11 | Reactive | yes | yes | yes | |
 | 13 | 12 | Sine wave | yes | yes | yes | |
-| 14 | 13 | Scanning | unknown | unknown | unknown | Source marks it missing; it does not offer it |
+| 14 | 13 | Scanning | unknown | unknown | unknown | Source marks it missing; it does not offer it. OEM also masks UI 14 (`LedMask` bit 13) but writes slot 13 |
 | 15 | 14 | Windmill | yes | no | no | Mode read back from a real F75 |
-| 16 | 15 | Color waterfall | yes | no | no | |
-| 17 | 16 | Blossom | yes | no | no | |
-| 18 | 17 | Storm | unknown | unknown | unknown | Firmware-only in the source; it does not offer it |
-| 21 | 18 | Custom | no | no | no | Uses the per-key colors block; sets the custom flag |
+| 16 | 15 | Color waterfall | yes | no | no | Last slot the OEM writes on the F75 (slot 15 of 16) |
+| 17 | 16 | Blossom | yes | no | no | Slot 16 is beyond the OEM's 16 written slots — preserved, never written on the F75 (`decompiled`) |
+| 18 | 17 | Storm | unknown | unknown | unknown | Firmware-only in the source; it does not offer it. OEM masks UI 18 and does not write slot 17 |
+| 21 | 18 | Custom | no | no | no | Uses the per-key colors block; sets the custom flag. Slot 18 is beyond the OEM's written range — preserved |
 
-Evidence: `third-party` for the table. Modes 19, 20 and 22+ are not named by the source; the unknown tail bytes at `0x60` look like further slot pairs, and the RGB table holds more palettes than the source addresses. Both are preserved verbatim here.
+Evidence: `third-party` for the base table; the OEM masking and slot-write notes are `decompiled` ([oem/lighting.md](oem/lighting.md)). Modes 19, 20 and 22+ are not named by the source; the tail bytes at `0x60` look like further slot pairs and are preserved firmware values beyond the OEM's 16 written slots, and the RGB table holds more palettes than the source addresses. Custom is mode `21` here, matching the OEM `LedOpt19` hardware byte (`data`, [oem/device-data.md](oem/device-data.md)); one `related` source reports 32 = Custom from a hardware sweep — unresolved, and the wire value still needs a capture before any encoder relies on it.
 
 ### Sleep timer
 
@@ -283,11 +290,13 @@ The palette for effect slot `s` sits at offset `(s + 1) * 21`. So palette 0 (off
 
 Evidence: `third-party` for addressing; size, count and trailer `confirmed`.
 
+`decompiled` contradiction, kept beside the above ([oem/lighting.md](oem/lighting.md)): the OEM builds entry 0's palette at buffer offset 0 and sends `(count+1)*21` bytes (357 on the F75, count = 16) — or, when the device `CRC` flag is non-zero (F75 `CRC=1`), a 512-byte framed buffer with `5a a5` written at offset 506 and the rest zero. Either the firmware discards/shifts palette 0, or the third-party addressing describes the device's internal layout rather than the OEM wire buffer. Unresolved; do not overwrite the `confirmed` 490-byte read size with either write shape.
+
 ## Keymap matrix (`0x41` get / `0x01` set)
 
 504 bytes per layer read back from a real F75: 126 entries of 4 bytes (`confirmed`). Entry `i` is the action for LED index `i`. Sub-mode 0 is the normal layer, sub-mode 1 is the Fn layer. LED indices, entry encoding and the keycode tables are in [keycodes.md](keycodes.md).
 
-`decompiled` vs `confirmed` — both facts kept ([oem/keymap.md](oem/keymap.md)): the OEM uses `MatrixLen=128`, so its layer buffers are 512 bytes, and with `CRC=1` it writes a `00 00 5a a5` footer at bytes 508–511 (entries 126–127), which would be 37 wireless packets with the last carrying 8 bytes. The real-F75 get returned 504 bytes (36 packets), so entries 126–127 are outside the observed device reply; whether the device stores or ignores the OEM's extra 8 bytes is unresolved. Do not overwrite the `confirmed` 504-byte size with the `decompiled` 512-byte buffer.
+`decompiled` vs `confirmed` — both facts kept ([oem/keymap.md](oem/keymap.md), [oem/device-data.md](oem/device-data.md)): `MatrixLen=128` is the OEM's internal matrix capacity (loader byte, default `0x80`), so its layer buffers are 512 bytes, and with `CRC=1` it writes a `00 00 5a a5` footer at bytes 508–511 (entries 126–127), which would be 37 wireless packets with the last carrying 8 bytes. The wire matrix block is 126 entries / 504 bytes (`confirmed`): the real-F75 get returned 504 bytes (36 packets), so entries 126–127 are outside the observed device reply; whether the device stores or ignores the OEM's extra 8 bytes is unresolved. No LED index in the F75 data exceeds 89. Do not overwrite the `confirmed` 504-byte wire size with the `decompiled` 512-byte-capacity buffer.
 
 Entry layout:
 
@@ -302,9 +311,11 @@ Evidence: `third-party`, and the factory normal layer read back from a real F75 
 
 ## Per-key colors (`0x42` get / `0x02` set)
 
-378 bytes: 126 entries, stored planar — all red bytes first, then all green, then all blue. Entry `i` is the color of LED index `i`. Size and planarity `confirmed` on a real F75; the source derives the count as `length / 3` and reads `color[i] = (bytes[i], bytes[N+i], bytes[2N+i])`. Writing per-key colors while a firmware effect other than Custom is selected makes the source switch the mode to Custom (`21`) first. Writing is presumed persistent (write-then-verify), `inferred`.
+378 bytes read back: 126 entries, stored planar — all red bytes first, then all green, then all blue. Entry `i` is the color of LED index `i`. Size and planarity `confirmed` on a real F75; the source derives the count as `length / 3` and reads `color[i] = (bytes[i], bytes[N+i], bytes[2N+i])`. Writing per-key colors while a firmware effect other than Custom is selected makes the source switch the mode to Custom (`21`) first. Writing is presumed persistent (write-then-verify), `inferred`.
 
-The F99 captures show a different `0x02` write: after each `0x04` write in the seven-keys-red capture, the OEM software writes a 384-byte stream under `0x02` — 28 packets, the last carrying 6 bytes — and each packet is echoed back byte-identical (median 9 ms; packet 17 took 81 ms and 106 ms in the two rounds). The first round's bytes are `00` and `ff` only; the second adds `be`. A `0x0a` event with payload `07 00 00 00` follows. What that 384-byte stream holds, and how it relates to the 378-byte F75 block, is unknown. Evidence: `capture` (`F99-7-keys-red.pcapng` frames 197-309 and 373-489).
+`decompiled` write shape, kept beside the confirmed read size ([oem/lighting.md](oem/lighting.md)): the OEM's Gaoshou/Self-define path is the only per-key-colour writer in ApplySetting. For each dirty group it builds a planar buffer (plane stride 126) and calls SetGame with cmd `0x02`, sub-mode = group index, length **384** bytes (`MatrixLen=128 × 3`; 378 of those bytes are key data). On the F75 `GaoshouGroupNum=1` (`data`), so there is one group. This 384-byte write length does not replace the `confirmed` 378-byte read.
+
+The F99 captures show a `0x02` write of the same 384-byte shape: after each `0x04` write in the seven-keys-red capture, the OEM software writes a 384-byte stream under `0x02` — 28 packets, the last carrying 6 bytes — and each packet is echoed back byte-identical (median 9 ms; packet 17 took 81 ms and 106 ms in the two rounds). The first round's bytes are `00` and `ff` only; the second adds `be`. A `0x0a` event with payload `07 00 00 00` follows. The `decompiled` F75 Gaoshou write above (cmd `0x02`, sub = group, 384 bytes = 378 key bytes) matches this stream's size and shape, which explains the length; what the F99 stream holds byte-for-byte, and whether its sub-mode semantics match, remains `capture`-level only for the F99. Evidence: `capture` (`F99-7-keys-red.pcapng` frames 197-309 and 373-489).
 
 ## Persistence
 
@@ -325,7 +336,7 @@ Read-only readback (full hex in `research/f75-readback.md`):
 
 - `0x07` online reply payload `01`; `0x4a` status payload `55 01` (battery 85%).
 - LED block: 128 bytes, footer `5a a5`, mode `15` (Windmill, slot 14: brightness 2, speed 3, color index 7), sleep raw `2`, custom flag `0`.
-- Matrix blocks: 504 bytes each. Normal layer entries match the factory layout in [keycodes.md](keycodes.md) at every physical LED index.
+- Matrix blocks: 504 bytes each. Normal layer entries match the factory layout in [keycodes.md](keycodes.md) at every physical LED index, including LED 84 (the knob/wheel entry `07 00 00 1d`, normal layer only).
 - Colors: 378 bytes, 126 entries; nine entries are pure blue, the rest black.
 - RGB table: 490 bytes; every palette read back identical (`ff0000 00ff00 0000ff ffff00 ff00ff 00ffff ffffff`), trailer `03 00 00 00 00 cd 01`.
 
@@ -387,13 +398,13 @@ packet the RF link drops.
 
 ## Open questions
 
-- The still-unnamed LED bytes the OEM builder preserves (`0x00`–`0x02`, `0x04`–`0x08`, `0x0c`–`0x0e`, `0x10`–`0x11`, `0x19`, `0x1c`–`0x1f`, `0x20`–`0x31`, `0x36`–`0x37`), the F75 runtime slot count (whether pairs at `0x60`+ are written slots or preserved firmware values, and whether they hold modes 19, 20, 22+), and the UI label of byte `0x16` (`decompiled` for which bytes are written; meanings of the preserved bytes remain unknown).
-- The RGB table trailer bytes and palettes 20–22, and the `0x05` reply's trailing payload[6..9] word (unread by the OEM; version, type marker or padding unknown).
+- The still-unnamed LED bytes the OEM builder preserves (`0x00`–`0x02`, `0x04`–`0x08`, `0x0c`–`0x0e`, `0x10`–`0x11`, `0x19`, `0x1c`–`0x1f`, `0x20`–`0x31`, `0x36`–`0x37`), what the preserved slot pairs at `0x60`+ (slots 16–19, beyond the OEM's 16 written slots) hold in firmware, and the UI label of byte `0x16` (`decompiled` for which bytes are written; meanings of the preserved bytes remain unknown).
+- The RGB table trailer bytes and palettes 20–22, the palette-addressing contradiction (third-party `(s+1)*21` vs OEM entry 0 at offset 0 / 512-byte CRC frame), and the `0x05` reply's trailing payload[6..9] word (unread by the OEM; version, type marker or padding unknown).
 - Status (`0x4a`) payload byte 1: unread by the OEM (it requests 1 byte); meaning unknown, and no charging flag exists in any OEM read.
 - What the `0x05 <v> 01 00` event's `<v>` byte means (no consumer found in the traced OEM code; battery is `inferred` from captures only).
 - Whether the device stores or ignores the OEM's extra matrix bytes 504–511 (the `00 00 5a a5` footer / entries 126–127), and what raw sleep value `1` does on the F75 firmware.
 - Loop-mode text assignment for macro modes 2/4 (until released / until any key) — `inferred` from string order; confirm by capture. Also the macro read-back caller/length and clearing behaviour.
-- The layout of the F99 384-byte `0x02` stream, and how it relates to the 378-byte per-key colors block.
+- The exact contents/sub-mode semantics of the F99 384-byte `0x02` stream (the `decompiled` F75 Gaoshou write explains its size: cmd `0x02` sub = group, 384 bytes over 378 key bytes).
 - How long `0x88` direct mode survives without a resend.
 - The knob: no separate knob command was found — it is matrix entry 84 with a factory value, plus a gated `WheelMode` config byte (`0x1a`) that is absent/unused on the F75 (see [oem/status-and-knob.md](oem/status-and-knob.md)). Polling rate has no F75 setting in the OEM app at all (`decompiled`, [oem/settings.md](oem/settings.md)).
 - The meaning of the `0xFF04` feature report `0x06`.
@@ -404,4 +415,4 @@ packet the RF link drops.
 - OpenRGB issue #5166 (F99, with the captures) and #4232 (F75, no captures), merge requests !3026, !3027 and !3062: https://gitlab.com/CalcProgrammer1/OpenRGB
 - Unofficial WebHID configurator for the F75 (protocol facts): https://github.com/TrueIG/AULA-F75-configurator
 - The captures decoded for this page, with frame-level notes per file: `research/captures/openrgb-f99/README.md`. Reproduce the decoding with `tools/decode_capture.py`.
-- OEM decompilation notes folded into this page: [oem/handshake.md](oem/handshake.md), [oem/keymap.md](oem/keymap.md), [oem/macros.md](oem/macros.md), [oem/settings.md](oem/settings.md), [oem/status-and-knob.md](oem/status-and-knob.md).
+- OEM decompilation notes folded into this page: [oem/handshake.md](oem/handshake.md), [oem/keymap.md](oem/keymap.md), [oem/macros.md](oem/macros.md), [oem/settings.md](oem/settings.md), [oem/status-and-knob.md](oem/status-and-knob.md), [oem/lighting.md](oem/lighting.md), [oem/device-data.md](oem/device-data.md).

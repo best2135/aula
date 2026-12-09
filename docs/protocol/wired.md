@@ -154,17 +154,35 @@ stop arriving: the OpenRGB driver resends the last frame whenever more
 than one second has passed since the previous send, and SignalRGB simply
 re-renders continuously (`related`). A one-shot frame does not persist.
 
+`decompiled` ([oem/lighting.md](oem/lighting.md)): the OEM wired
+`SetRealData` (`FUN_0048c6e0`) always uses cmd `0x08` sub 0 — the
+caller's sub argument is dropped — with a 7 ms delay per 512-byte
+chunk. There is no sub-mode nibble on the wired realtime path; the
+`0x88` sub-modes are a wireless-transport feature. Wired `GetRealData`
+(cmd `0x88` sub 0) has no wireless delegate, unlike the other getters.
+
 ### Config region (`0x84` / `0x04`) — `decompiled` on the OEM wired path
 
 The OEM wired GetLED/SetLED use the same 128-byte block as the dongle
-(`decompiled`, [oem/settings.md](oem/settings.md)): read it, check the
+(`decompiled`, [oem/settings.md](oem/settings.md),
+[oem/lighting.md](oem/lighting.md)): read it, check the
 `5a a5` footer at `0x7e`–`0x7f` (retrying up to 5 times), rebuild the
-named fields, write it back. Effect slots start at block offset `0x3a`
-(brightness byte, then `(speed HW << 4) | colour index`), the mode byte
-is `0x0a`, the custom flag `0x09`, sleep raw `0x18` (0 = off), debounce
-`0x03` — see the full byte map in [wireless.md](wireless.md). The wired
+named fields, write the whole block back. Effect slots start at block
+offset `0x3a` (brightness byte, then `(speed HW << 4) | colour index`),
+the mode byte is `0x0a`, the custom flag `0x09` (UI index equals
+`GaoshouIndex`, not mode byte 21), byte `0x0b` is
+`StartGp + GaoshouGroupIndex` (`0x20` + group, not a direction field),
+bytes `0x38`–`0x39` are always `ff ff`, sleep raw `0x18` (0 = off),
+debounce `0x03` — see the full byte map in [wireless.md](wireless.md).
+**The OEM writes only effect slots 0–15 on the F75** (the runtime
+count is 16: 20 named effects minus 4 `LedMask`-hidden); slots 16–19
+are preserved from the preceding read. The wired
 row has no sleep lists in its `KB.ini` (`data`), so the OEM parser falls
 back to default lists (UI/30 = hardware, including raw 1 = 30 s).
+
+No partial LED-block writes exist on either transport (`decompiled`):
+the whole 128 bytes are sent every time (one 520-byte wired report,
+20 ms before the chunk, `HidD_SetFeature` retry ×3 at 70 ms spacing).
 
 Sibling lead, not F75: an F87-derived reference (`inferred`) placed
 effect slots at region offsets 64 + 2n with an address header
@@ -178,10 +196,19 @@ sibling data. Nothing here is `confirmed` on a wired F75.
 
 On the OEM wired path, per-key colours are SetGame/GetGame: write cmd
 `0x06`, read cmd `0x86`, sub = arg (`decompiled`,
-[oem/handshake.md](oem/handshake.md)). The RGB palette table is
-SetLedRgbTab/GetLedRgbTab: write `0x0A`, read `0x8A`, sub 0, 490 bytes
-carried in a 512-byte page (`decompiled`; the 490-byte size and trailer
-are `confirmed` on the dongle only — see [wireless.md](wireless.md)).
+[oem/handshake.md](oem/handshake.md)). `decompiled` write shape
+([oem/lighting.md](oem/lighting.md)): the Gaoshou/Self-define path —
+the only SetGame caller in ApplySetting — writes cmd `0x06` sub =
+group index with a **384-byte** planar buffer (`MatrixLen=128 × 3`
+plane stride; 378 key bytes). The RGB palette table is
+SetLedRgbTab/GetLedRgbTab: write `0x0A`, read `0x8A`, sub 0
+(`decompiled`; delegates to the wireless object when present). The
+490-byte read size and trailer are `confirmed` on the dongle only —
+see [wireless.md](wireless.md). The OEM palette *write* builds entry
+0's palette at offset 0 and sends `(count+1)*21` = 357 bytes on the
+F75, or a 512-byte CRC-framed buffer (`5a a5` at offset 506, rest
+zero) when `CRC=1` — which conflicts with the third-party
+`(s+1)*21` addressing in wireless.md; unresolved, both kept there.
 
 Sibling lead, not F75: the F87-derived reference (`inferred`) read
 `0x8A` / wrote `0x0A` as a 512-byte colour table (`R G B 00` × 128) at
@@ -196,8 +223,10 @@ unnamed wrapper in `research/oem-software/inventory.md` §4.3 is
 GetMatrix), layer in byte 2, 512-byte payload chunks (`decompiled`,
 [oem/keymap.md](oem/keymap.md)). The OEM writes whole layers (its
 buffer is `MatrixLen=128` × 4 = 512 bytes, with a `00 00 5a a5` footer
-at bytes 508–511 when `CRC=1`), never single entries. On the dongle the
-device reply is `confirmed` at 504 bytes; whether a wired F75 replies
+at bytes 508–511 when `CRC=1`), never single entries. `MatrixLen=128`
+is the OEM internal capacity (loader default `0x80`); the wire matrix
+block is 126 entries / 504 bytes (`confirmed` on the dongle,
+[oem/device-data.md](oem/device-data.md)). Whether a wired F75 replies
 504 or 512 bytes is unobserved — keep both facts labelled.
 
 Sibling lead, not F75: F87 factory blobs (`inferred`) had layer in
@@ -251,7 +280,12 @@ Key name to LED index in the `0x08` direct payload, from the OpenRGB
 the same keying the wireless transport uses, so one per-key request can
 target either transport. Indexes are sparse: 80 LEDs in slots 0–89, gaps
 at 6, 23, 29, 41, 47, 65, 71, 75, 76, 84. Right Alt and Menu have no LED in
-this map.
+this map. Gap 84 is a gap in the *LED* map only: matrix index 84 is the
+knob/wheel entry (`07 00 00 1d`, `confirmed` on the dongle;
+[oem/device-data.md](oem/device-data.md)) — it is not "no physical
+control", and it has no LED slot here. Indices 75/76 likewise carry
+factory ISO defaults in the matrix (normal layer) despite having no
+LED-map entry.
 
 | Key | HID usage | LED |
 |---|---|---|
@@ -378,5 +412,7 @@ Facts only; all code in this repo is written from scratch.
 - OEM decompilation notes: [oem/handshake.md](oem/handshake.md),
   [oem/keymap.md](oem/keymap.md), [oem/macros.md](oem/macros.md),
   [oem/settings.md](oem/settings.md),
-  [oem/status-and-knob.md](oem/status-and-knob.md). Function addresses
+  [oem/status-and-knob.md](oem/status-and-knob.md),
+  [oem/lighting.md](oem/lighting.md),
+  [oem/device-data.md](oem/device-data.md). Function addresses
   there refer to the current tri-mode `OemDrv.exe`.
