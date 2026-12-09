@@ -26,3 +26,27 @@ sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 ```sh
 cargo test --workspace
 ```
+
+## Run the app
+
+Aula Studio is the Rune desktop app in [`app/`](app/) (package `aula-studio`):
+
+```sh
+cargo run -p aula-studio
+```
+
+On Linux it needs the runtime libraries Rune loads at startup
+(`libxkbcommon`, `libwayland-client`; see Rune's Linux notes). The first
+screen is a shell: a placeholder 75% keyboard previews lighting effects,
+and nothing is sent to a keyboard yet.
+
+![Aula Studio first screen: sidebar, placeholder keyboard with a rainbow wave, and a color panel](docs/images/studio-placeholder.png)
+
+Rune apps render headlessly too, which is how the screenshot above was
+made and checked:
+
+```sh
+cargo run -p aula-studio -- --snap docs/images/studio-placeholder.png --at 1.2
+cargo run -p aula-studio -- --tree tree.json --at 1.2
+cargo run -p aula-studio -- --snap solid.png --scene solid
+```
