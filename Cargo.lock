@@ -70,6 +70,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aula-input"
+version = "0.0.1"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "aula-proto"
 version = "0.0.1"
 
