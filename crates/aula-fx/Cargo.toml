@@ -1,0 +1,15 @@
+[package]
+name = "aula-fx"
+description = "AULA F75 software lighting effects: pure per-key color frames from key layout, time and events. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aula-proto = { path = "../aula-proto" }
+
+[dev-dependencies]
+png = "0.17"
+
+[lints]
+workspace = true
