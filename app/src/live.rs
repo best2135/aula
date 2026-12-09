@@ -24,7 +24,7 @@ fn layout_colors(snapshot: &FrameSnapshot) -> Vec<Rgb> {
     F75_ANSI
         .keys
         .iter()
-        .map(|k| snapshot.frame.get(k.usage).unwrap_or_default())
+        .map(|k| snapshot.frame.get(k.led).unwrap_or_default())
         .collect()
 }
 
