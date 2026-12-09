@@ -14,16 +14,18 @@
 //! recovery connection always forces a keyframe.
 //!
 //! [`EngineHandle::start`] is the entry point. The handle changes the
-//! effect, parameters and brightness live, reports [`State`] and
-//! [`Stats`], and streams latest-wins [`FrameSnapshot`]s to preview
-//! subscribers without ever blocking the loop. Dropping the handle
-//! stops the loop.
+//! effect, parameters and brightness live, reports [`State`],
+//! [`Stats`] and the latest [`DeviceInfo`] (model, firmware, battery;
+//! the battery is polled on connect and every minute while running),
+//! and streams latest-wins [`FrameSnapshot`]s to preview subscribers
+//! without ever blocking the loop. Dropping the handle stops the loop.
 
 mod handle;
 mod runner;
 mod state;
 
 pub use handle::Config;
+pub use handle::DeviceInfo;
 pub use handle::EngineHandle;
 pub use handle::FrameSnapshot;
 pub use handle::Stats;

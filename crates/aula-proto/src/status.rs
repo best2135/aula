@@ -34,6 +34,13 @@ impl Status {
     }
 }
 
+/// The `0x4a` status query: a read of the battery percent in
+/// payload byte 0 of the reply (see [`Status`]). The request carries
+/// no payload, like the online query.
+pub fn status_query() -> Packet {
+    Packet::new(Command::GetStatus, 1, 0, 0, &[])
+}
+
 /// The `0x07` online query: the first command the OEM software sends
 /// after enumeration (capture). The request carries no payload. In the
 /// captures its reply byte is `0x01` when the `0x0a` link-up event had

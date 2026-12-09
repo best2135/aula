@@ -114,6 +114,7 @@ pub use status::Event;
 pub use status::Online;
 pub use status::Status;
 pub use status::online_query;
+pub use status::status_query;
 pub use stream::Frame;
 pub use stream::Plan;
 pub use stream::PlanKind;

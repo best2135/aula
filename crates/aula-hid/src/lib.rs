@@ -13,6 +13,7 @@ mod error;
 pub use connection::Connection;
 pub use descriptor::usage_pages;
 pub use device::DeviceInfo;
+pub use device::FirmwareVersion;
 pub use device::Transport;
 pub use device::discover;
 pub use device::find;

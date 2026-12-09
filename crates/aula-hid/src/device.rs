@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,45 @@ impl Transport {
     }
 }
 
+/// The USB `bcdDevice` word of the parent USB device: the firmware
+/// version the OEM software shows (it is not in any vendor packet;
+/// see `docs/protocol/oem/status-and-knob.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FirmwareVersion(pub u16);
+
+impl FirmwareVersion {
+    pub fn from_bcd_device(word: u16) -> FirmwareVersion {
+        FirmwareVersion(word)
+    }
+
+    /// Parses a sysfs `bcdDevice` string (four hex digits, e.g.
+    /// `"3001\n"` on the real dongle).
+    pub fn from_sysfs_str(text: &str) -> Option<FirmwareVersion> {
+        u16::from_str_radix(text.trim(), 16)
+            .ok()
+            .map(FirmwareVersion)
+    }
+
+    pub fn raw(self) -> u16 {
+        self.0
+    }
+}
+
+impl fmt::Display for FirmwareVersion {
+    /// The OEM format `"V%X.%X.%X"`: `(v >> 8) & 0xff`, `(v >> 4) & 0xf`,
+    /// `v & 0xf`, each printed in hex.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = self.0;
+        write!(
+            f,
+            "V{:X}.{:X}.{:X}",
+            (v >> 8) & 0xff,
+            (v >> 4) & 0xf,
+            v & 0xf
+        )
+    }
+}
+
 /// A hidraw node that looks like an AULA keyboard's vendor channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceInfo {
@@ -30,6 +70,8 @@ pub struct DeviceInfo {
     pub vid: u16,
     pub pid: u16,
     pub transport: Transport,
+    /// USB `bcdDevice` of the parent USB device, when readable.
+    pub firmware: Option<FirmwareVersion>,
 }
 
 /// Finds every AULA keyboard hidraw node under `/sys/class/hidraw`.
@@ -75,6 +117,7 @@ pub(crate) fn discover_at(root: &Path) -> Result<Vec<DeviceInfo>, Error> {
                     vid,
                     pid,
                     transport,
+                    firmware: firmware_version(&device_dir, vid),
                 });
             }
         }
@@ -91,6 +134,30 @@ pub fn find() -> Result<DeviceInfo, Error> {
         .or_else(|| devices.first())
         .cloned()
         .ok_or(Error::NotFound)
+}
+
+/// Reads the `bcdDevice` of the USB device above a hidraw node.
+///
+/// Walks from the node's device directory up its ancestors (the HID
+/// device, then its USB interface, then the USB device itself) and
+/// takes the first directory whose `idVendor` matches `vid` and that
+/// carries a `bcdDevice`. The vendor check keeps a hub/root ancestor
+/// from being mistaken for the device. `None` when no ancestor
+/// qualifies (e.g. a fake sysfs tree in tests with no USB parent).
+fn firmware_version(device_dir: &Path, vid: u16) -> Option<FirmwareVersion> {
+    let resolved = fs::canonicalize(device_dir).ok()?;
+    for ancestor in resolved.ancestors() {
+        let Ok(vendor) = fs::read_to_string(ancestor.join("idVendor")) else {
+            continue;
+        };
+        if u16::from_str_radix(vendor.trim(), 16).ok() != Some(vid) {
+            continue;
+        }
+        return fs::read_to_string(ancestor.join("bcdDevice"))
+            .ok()
+            .and_then(|text| FirmwareVersion::from_sysfs_str(&text));
+    }
+    None
 }
 
 /// Parses `HID_ID=0003:VVVV:PPPP` (bus:VID:PID, hex) out of a uevent file.

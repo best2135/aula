@@ -20,9 +20,13 @@ use aula_hid::Connection;
 use aula_input::InputSource;
 use aula_proto::F75_ANSI;
 use aula_proto::Frame;
+use aula_proto::Model;
 use aula_proto::PlanKind;
 use aula_proto::Planner;
 use aula_proto::Rgb;
+use aula_proto::Status;
+use aula_proto::model_query;
+use aula_proto::status_query;
 
 use crate::handle::Cmd;
 use crate::handle::Config;
@@ -30,8 +34,13 @@ use crate::handle::FrameSnapshot;
 use crate::handle::Shared;
 use crate::state::Action;
 use crate::state::Event;
-use crate::state::State;
+use crate::state::Machine;
 use crate::state::step;
+
+/// Timeout for the best-effort device-info reads (`0x05`, `0x4a`) on
+/// the loop thread. A miss keeps the last known values; the next poll
+/// retries a minute later.
+const DEVICE_INFO_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Keys the fx engine renders for: every F75 key, Fn included, so the
 /// frame the preview shows is exactly the frame the planner sends.
@@ -89,8 +98,8 @@ impl Runner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn set_state(&self, state: State) {
-        self.lock_shared().state = state;
+    fn set_state(&self, machine: Machine) {
+        self.lock_shared().state = machine.to_state();
     }
 
     /// Apply every queued command. Returns true when a stop was
@@ -179,10 +188,39 @@ impl Runner {
         let opened = aula_hid::find().and_then(|info| Connection::open(&info));
         match opened {
             Ok(conn) => {
+                // Firmware is host-side (sysfs bcdDevice), so it is
+                // known the moment discovery returns the node.
+                self.lock_shared().device_info.firmware = conn.info().firmware;
                 self.conn = Some(conn);
                 Event::Connected { now }
             }
             Err(_) => Event::ConnectFailed { now },
+        }
+    }
+
+    /// The `PollBattery` action: refresh the battery from a `0x4a`
+    /// reply, and the model from a `0x05` reply until that is known.
+    /// Best-effort by design: a timeout or an unparsable reply keeps
+    /// the last known values and leaves the machine alone (a keyboard
+    /// asleep at poll time is not a link failure; the next frame send
+    /// is what surfaces that).
+    fn poll_battery(&mut self) {
+        if !self.config.connect {
+            return;
+        }
+        let Some(conn) = &self.conn else {
+            return;
+        };
+        if self.lock_shared().device_info.model.is_none()
+            && let Ok(reply) = conn.request(&model_query(), DEVICE_INFO_TIMEOUT)
+            && let Some(model) = Model::from_reply(&reply)
+        {
+            self.lock_shared().device_info.model = Some(model);
+        }
+        if let Ok(reply) = conn.request(&status_query(), DEVICE_INFO_TIMEOUT)
+            && let Some(status) = Status::from_packet(&reply)
+        {
+            self.lock_shared().device_info.battery = Some(status.battery_percent);
         }
     }
 
@@ -214,17 +252,18 @@ impl Runner {
 
     /// Execute actions, feeding outcomes back through `step` until the
     /// queue drains. Returns true when the loop should exit.
-    fn execute(&mut self, mut state: State, actions: Vec<Action>) -> (State, bool) {
+    fn execute(&mut self, mut machine: Machine, actions: Vec<Action>) -> (Machine, bool) {
         let mut queue: VecDeque<Action> = actions.into();
         while let Some(action) = queue.pop_front() {
             match action {
                 Action::Connect => {
                     let event = self.try_connect();
-                    let (next, effects) = step(state, event);
-                    state = next;
-                    self.set_state(state);
+                    let (next, effects) = step(machine, event);
+                    machine = next;
+                    self.set_state(machine);
                     queue.extend(effects);
                 }
+                Action::PollBattery => self.poll_battery(),
                 Action::RenderAndSend { keyframe } => {
                     let now = self.now();
                     let t = now.as_secs_f32();
@@ -237,9 +276,9 @@ impl Runner {
                     let plan = self.planner.plan(&frame, now);
                     self.count_plan(plan.kind);
                     if self.send_plan(&plan.packets).is_err() {
-                        let (next, effects) = step(state, Event::SendFailed { now: self.now() });
-                        state = next;
-                        self.set_state(state);
+                        let (next, effects) = step(machine, Event::SendFailed { now: self.now() });
+                        machine = next;
+                        self.set_state(machine);
                         queue.extend(effects);
                     }
                 }
@@ -249,10 +288,10 @@ impl Runner {
                     let frame = self.render(t);
                     self.publish(frame, t);
                 }
-                Action::Shutdown => return (state, true),
+                Action::Shutdown => return (machine, true),
             }
         }
-        (state, false)
+        (machine, false)
     }
 
     /// Sleep until `deadline` in short slices so stops and commands
@@ -277,20 +316,20 @@ impl Runner {
     fn run(mut self) {
         let fps = self.config.fps.clamp(1, 240);
         let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
-        let (mut state, mut actions) = step(State::Disconnected, Event::Start);
-        self.set_state(state);
+        let (mut machine, mut actions) = step(Machine::Disconnected, Event::Start);
+        self.set_state(machine);
         let mut deadline = self.started + interval;
         loop {
-            let (next, shutdown) = self.execute(state, std::mem::take(&mut actions));
-            state = next;
+            let (next, shutdown) = self.execute(machine, std::mem::take(&mut actions));
+            machine = next;
             if shutdown {
                 break;
             }
             if self.sleep_until(deadline) {
-                let (next, effects) = step(state, Event::Stop);
-                state = next;
-                self.set_state(state);
-                let (_, shutdown) = self.execute(state, effects);
+                let (next, effects) = step(machine, Event::Stop);
+                machine = next;
+                self.set_state(machine);
+                let (_, shutdown) = self.execute(machine, effects);
                 if shutdown {
                     break;
                 }
@@ -300,12 +339,12 @@ impl Runner {
             // missed frames instead of bursting to catch up.
             let now = Instant::now();
             deadline = (deadline + interval).max(now + interval);
-            let (next, effects) = step(state, Event::Tick { now: self.now() });
-            state = next;
-            self.set_state(state);
+            let (next, effects) = step(machine, Event::Tick { now: self.now() });
+            machine = next;
+            self.set_state(machine);
             actions = effects;
         }
-        self.set_state(State::Stopped);
+        self.set_state(Machine::Stopped);
     }
 }
 

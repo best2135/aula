@@ -51,6 +51,17 @@ fn online_reply_from_readback() {
 }
 
 #[test]
+fn status_query_matches_request_shape() {
+    // One packet, no payload: 13 4a 01 00 00 ..00, checksum 0x5e.
+    assert_eq!(
+        status_query().bytes().as_slice(),
+        unhex("13 4a 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5e").as_slice()
+    );
+    // The query itself is not a reply.
+    assert_eq!(Status::from_packet(&status_query()), None);
+}
+
+#[test]
 fn status_reply_from_readback() {
     // 13 4a 01 00 02 55 01 .. b6: battery 85 (0x55), second byte 1.
     let p = Packet::parse(&unhex(
