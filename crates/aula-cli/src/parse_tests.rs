@@ -13,13 +13,32 @@ fn rgb_parses_six_hex_digits() {
 }
 
 #[test]
-fn usage_parses_hex_with_optional_prefix() {
-    assert_eq!(parse_usage("2c").unwrap(), 0x2c);
-    assert_eq!(parse_usage("0x2C").unwrap(), 0x2c);
-    assert_eq!(parse_usage("04").unwrap(), 0x04);
-    assert!(parse_usage("zz").is_err());
-    assert!(parse_usage("123").is_err());
-    assert!(parse_usage("").is_err());
+fn key_names_parse_case_insensitively_to_led_indexes() {
+    for (name, id, led) in [
+        ("space", KeyId::Space, 35),
+        ("SPACE", KeyId::Space, 35),
+        ("esc", KeyId::Esc, 0),
+        ("f1", KeyId::F1, 12),
+        ("a", KeyId::A, 9),
+        ("u", KeyId::U, 44),
+        ("lshift", KeyId::LeftShift, 4),
+        ("fn", KeyId::Fn, 53),
+        ("up", KeyId::UpArrow, 82),
+    ] {
+        assert_eq!(parse_key_name(name).unwrap(), id, "name {name}");
+        assert_eq!(F75_ANSI.key(id).unwrap().led, led, "name {name}");
+    }
+    let err = parse_key_name("nope").unwrap_err();
+    assert!(err.contains("unknown key name"), "err: {err}");
+    assert!(err.contains("space"), "err lists valid names: {err}");
+}
+
+#[test]
+fn key_name_round_trips_for_every_f75_key() {
+    for key in F75_ANSI.keys {
+        assert_eq!(parse_key_name(key_name(key.id)).unwrap(), key.id);
+    }
+    assert_eq!(valid_key_names().split(", ").count(), 80);
 }
 
 #[test]
