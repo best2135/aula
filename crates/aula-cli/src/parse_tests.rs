@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use aula_proto::KeyAction;
 use aula_proto::model_query;
 
 #[test]
@@ -55,6 +56,34 @@ fn hex_bytes_join_tokens() {
     assert!(parse_hex_bytes(&["123".to_string()]).is_err());
     assert!(parse_hex_bytes(&["zz".to_string()]).is_err());
     assert!(parse_hex_bytes(&[]).is_err());
+}
+
+#[test]
+fn layer_names_parse() {
+    assert_eq!(parse_layer("normal").unwrap(), Layer::Normal);
+    assert_eq!(parse_layer("fn").unwrap(), Layer::Fn);
+    assert_eq!(parse_layer("FN").unwrap(), Layer::Fn);
+    let err = parse_layer("tap").unwrap_err();
+    assert!(err.contains("normal, fn"), "err: {err}");
+    assert_eq!(Layer::Fn.sub(), 1);
+}
+
+#[test]
+fn format_keymap_lists_named_keys_and_special_indexes() {
+    let mut keymap = Keymap::parse(&vec![0u8; aula_proto::MATRIX_LEN]).unwrap();
+    assert!(keymap.set(0, KeyAction::keyboard(0x29)));
+    assert!(keymap.set(35, KeyAction::keyboard(0x2c)));
+    assert!(keymap.set(53, KeyAction::Fn));
+    assert!(keymap.set(84, KeyAction::system(0x1d)));
+    let lines = format_keymap(&keymap);
+    assert_eq!(lines.len(), aula_proto::MATRIX_ENTRIES);
+    assert_eq!(lines[0], "  0 esc          Esc");
+    assert_eq!(lines[35], " 35 space        Space");
+    assert_eq!(lines[53], " 53 fn           Fn");
+    assert_eq!(lines[84], " 84 knob         System function 0x1d");
+    assert_eq!(lines[75], " 75 index-75     Disabled");
+    assert_eq!(lines[90], " 90 index-90     Disabled");
+    assert_eq!(key_name_for_led(84), "knob");
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use aula_proto::{F75_ANSI, KeyId, PACKET_LEN, Packet, REPORT_ID, Rgb};
+use aula_proto::{Keymap, Layer, key_for_led};
 
 /// Command bytes documented in `docs/protocol/wireless.md`. `aula raw`
 /// refuses anything else.
@@ -129,6 +130,43 @@ pub fn parse_key_name(s: &str) -> Result<KeyId, String> {
 
 /// Parses hex bytes given as one string (`1305..19`) or several
 /// whitespace-separated tokens joined together.
+/// Parses a keymap layer name (`normal` or `fn`, case-insensitive).
+pub fn parse_layer(s: &str) -> Result<Layer, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "normal" => Ok(Layer::Normal),
+        "fn" => Ok(Layer::Fn),
+        _ => Err(format!("unknown layer {s:?}; valid layers: normal, fn")),
+    }
+}
+
+/// The CLI name for the key at a matrix (LED) index. Index 84 is the
+/// knob; other indices with no physical key on the ANSI board (the
+/// ISO-only 75 and 76 included) keep a positional `index-N` name.
+pub fn key_name_for_led(idx: usize) -> String {
+    match key_for_led(idx) {
+        Some(id) => key_name(id).to_string(),
+        None if idx == 84 => "knob".to_string(),
+        None => format!("index-{idx}"),
+    }
+}
+
+/// Formats one keymap layer as `<led index> <key name> <action>` lines,
+/// in matrix order, for `aula keymap`.
+pub fn format_keymap(keymap: &Keymap) -> Vec<String> {
+    keymap
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(idx, action)| {
+            format!(
+                "{idx:>3} {:<12} {}",
+                key_name_for_led(idx),
+                action.display_name()
+            )
+        })
+        .collect()
+}
+
 pub fn parse_hex_bytes(parts: &[String]) -> Result<Vec<u8>, String> {
     let joined: String = parts.concat();
     let hex = joined
