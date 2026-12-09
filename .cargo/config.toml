@@ -1,0 +1,6 @@
+# Local developer shortcuts. The full gate (fmt, clippy, tests, file-size,
+# folder-shape, hygiene scan) is scripts/check-local.sh; these aliases are
+# the quick cargo-only pieces of it.
+[alias]
+lint = "clippy --workspace --all-targets -- -D warnings"
+check-all = "test --workspace"
