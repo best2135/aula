@@ -39,7 +39,7 @@ fn key_positions() -> Vec<KeyPos> {
     F75_ANSI
         .keys
         .iter()
-        .filter(|key| key.is_addressable())
+        .filter(|key| key.has_usage())
         .map(|key| KeyPos {
             usage: key.usage,
             x: key.x,

@@ -16,15 +16,19 @@ use std::time::Duration;
 /// The color a key with no entry in a frame is taken to show: off.
 const OFF: Rgb = Rgb::new(0, 0, 0);
 
-/// A frame: the color of each key, by HID usage ID.
+/// A frame: the color of each key, by LED index.
 ///
-/// Fixed `[Option<Rgb>; 256]` because HID usages are `u8`, so the array is
-/// exhaustive, `Copy`, allocation-free, and scanning it is 256 compares.
-/// A key with no entry is off when compared against a shown frame, and is
-/// not sent at all if it is in neither the shown nor the next frame.
+/// The key byte in realtime `0x88` per-key packets is the F75 LED
+/// index (0..125, column-major scanning order), not a HID usage ID:
+/// Space is LED 35, U is LED 44, Fn is LED 53 (see `Key::led`).
+/// Fixed `[Option<Rgb>; 256]` because LED indexes are `u8`, so the
+/// array is exhaustive, `Copy`, allocation-free, and scanning it is
+/// 256 compares. A key with no entry is off when compared against a
+/// shown frame, and is not sent at all if it is in neither the shown
+/// nor the next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
-    keys: [Option<Rgb>; 256],
+    leds: [Option<Rgb>; 256],
 }
 
 impl Default for Frame {
@@ -35,62 +39,62 @@ impl Default for Frame {
 
 impl Frame {
     pub const fn new() -> Self {
-        Frame { keys: [None; 256] }
+        Frame { leds: [None; 256] }
     }
 
     pub fn from_entries(entries: impl IntoIterator<Item = (u8, Rgb)>) -> Self {
         let mut frame = Frame::new();
-        for (usage, color) in entries {
-            frame.set(usage, color);
+        for (led, color) in entries {
+            frame.set(led, color);
         }
         frame
     }
 
-    pub fn set(&mut self, usage: u8, color: Rgb) {
-        self.keys[usage as usize] = Some(color);
+    pub fn set(&mut self, led: u8, color: Rgb) {
+        self.leds[led as usize] = Some(color);
     }
 
-    pub fn get(&self, usage: u8) -> Option<Rgb> {
-        self.keys[usage as usize]
+    pub fn get(&self, led: u8) -> Option<Rgb> {
+        self.leds[led as usize]
     }
 
-    pub fn remove(&mut self, usage: u8) {
-        self.keys[usage as usize] = None;
+    pub fn remove(&mut self, led: u8) {
+        self.leds[led as usize] = None;
     }
 
     /// Number of keys with an entry.
     pub fn len(&self) -> usize {
-        self.keys.iter().filter(|c| c.is_some()).count()
+        self.leds.iter().filter(|c| c.is_some()).count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.keys.iter().all(|c| c.is_none())
+        self.leds.iter().all(|c| c.is_none())
     }
 
-    /// Entries in ascending usage order.
+    /// Entries in ascending LED index order.
     pub fn iter(&self) -> impl Iterator<Item = (u8, Rgb)> + '_ {
-        self.keys
+        self.leds
             .iter()
             .enumerate()
-            .filter_map(|(usage, c)| c.map(|color| (usage as u8, color)))
+            .filter_map(|(led, c)| c.map(|color| (led as u8, color)))
     }
 
-    fn color_or_off(&self, usage: u8) -> Rgb {
-        self.get(usage).unwrap_or(OFF)
+    fn color_or_off(&self, led: u8) -> Rgb {
+        self.get(led).unwrap_or(OFF)
     }
 }
 
 impl std::ops::Index<u8> for Frame {
     type Output = Option<Rgb>;
 
-    fn index(&self, usage: u8) -> &Option<Rgb> {
-        &self.keys[usage as usize]
+    fn index(&self, led: u8) -> &Option<Rgb> {
+        &self.leds[led as usize]
     }
 }
 
 impl std::ops::IndexMut<u8> for Frame {
-    fn index_mut(&mut self, usage: u8) -> &mut Option<Rgb> {
-        &mut self.keys[usage as usize]
+    fn index_mut(&mut self, led: u8) -> &mut Option<Rgb> {
+        &mut self.leds[led as usize]
     }
 }
 
@@ -176,7 +180,11 @@ pub struct Planner {
 
 impl Planner {
     pub const DEFAULT_THRESHOLD: u8 = 2;
-    pub const DEFAULT_KEYFRAME_INTERVAL: Duration = Duration::from_secs(2);
+    /// 900 ms: the OEM software resends the last frame about every
+    /// 990 ms to keep the keyboard in direct mode (see
+    /// `docs/protocol/wireless.md`), so a longer interval may let the
+    /// board fall back to its firmware effect.
+    pub const DEFAULT_KEYFRAME_INTERVAL: Duration = Duration::from_millis(900);
 
     pub fn new() -> Self {
         Planner {
@@ -316,7 +324,7 @@ impl Planner {
         let changed: Vec<(u8, Rgb)> = target
             .iter()
             .copied()
-            .filter(|&(usage, color)| !near(color, shown.color_or_off(usage), self.threshold))
+            .filter(|&(led, color)| !near(color, shown.color_or_off(led), self.threshold))
             .collect();
         if changed.is_empty() {
             // Keep `shown` exactly as sent: adopting the near colors of
@@ -361,11 +369,11 @@ impl Default for Planner {
     }
 }
 
-/// One sent color and the keys that take it, in ascending usage order.
+/// One sent color and the LEDs that take it, in ascending LED index order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Group {
     color: Rgb,
-    keys: Vec<u8>,
+    leds: Vec<u8>,
 }
 
 /// A candidate plan: its packets and the frame the keyboard shows after.
@@ -375,11 +383,11 @@ struct Candidate {
 }
 
 /// Every key mentioned by either frame, with the color `next` wants on it
-/// (off if `next` does not mention it). Ascending usage order.
+/// (off if `next` does not mention it). Ascending LED index order.
 fn target_items(shown: &Frame, next: &Frame) -> Vec<(u8, Rgb)> {
     (0..=255u8)
-        .filter(|&usage| shown.get(usage).is_some() || next.get(usage).is_some())
-        .map(|usage| (usage, next.color_or_off(usage)))
+        .filter(|&led| shown.get(led).is_some() || next.get(led).is_some())
+        .map(|led| (led, next.color_or_off(led)))
         .collect()
 }
 
@@ -395,12 +403,12 @@ fn near(a: Rgb, b: Rgb, threshold: u8) -> bool {
 /// Exact colors always share the group of their first occurrence.
 fn group_items(items: &[(u8, Rgb)], threshold: u8) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
-    for &(usage, color) in items {
+    for &(led, color) in items {
         match groups.iter_mut().find(|g| near(color, g.color, threshold)) {
-            Some(g) => g.keys.push(usage),
+            Some(g) => g.leds.push(led),
             None => groups.push(Group {
                 color,
-                keys: vec![usage],
+                leds: vec![led],
             }),
         }
     }
@@ -408,14 +416,14 @@ fn group_items(items: &[(u8, Rgb)], threshold: u8) -> Vec<Group> {
 }
 
 fn packets_for(groups: &[Group]) -> Vec<Packet> {
-    per_key(groups.iter().map(|g| (g.color, g.keys.as_slice())))
+    per_key(groups.iter().map(|g| (g.color, g.leds.as_slice())))
 }
 
-/// The representative color sent for `usage`, if a group contains it.
-fn sent_color(groups: &[Group], usage: u8) -> Option<Rgb> {
+/// The representative color sent for `led`, if a group contains it.
+fn sent_color(groups: &[Group], led: u8) -> Option<Rgb> {
     groups
         .iter()
-        .find(|g| g.keys.contains(&usage))
+        .find(|g| g.leds.contains(&led))
         .map(|g| g.color)
 }
 
@@ -429,9 +437,9 @@ fn per_key_candidate(
 ) -> Candidate {
     let groups = group_items(to_send, threshold);
     let mut shown_after = Frame::new();
-    for &(usage, _) in target {
-        let color = sent_color(&groups, usage).unwrap_or_else(|| shown.color_or_off(usage));
-        shown_after.set(usage, color);
+    for &(led, _) in target {
+        let color = sent_color(&groups, led).unwrap_or_else(|| shown.color_or_off(led));
+        shown_after.set(led, color);
     }
     Candidate {
         packets: packets_for(&groups),
@@ -448,7 +456,7 @@ fn solid_candidate(target: &[(u8, Rgb)], threshold: u8) -> Candidate {
     let background = groups
         .iter()
         .fold(None::<&Group>, |best, g| match best {
-            Some(b) if b.keys.len() >= g.keys.len() => Some(b),
+            Some(b) if b.leds.len() >= g.leds.len() => Some(b),
             _ => Some(g),
         })
         .map(|g| g.color)
@@ -462,13 +470,13 @@ fn solid_candidate(target: &[(u8, Rgb)], threshold: u8) -> Candidate {
     let mut packets = vec![solid(background)];
     packets.extend(packets_for(&rest_groups));
     let mut shown_after = Frame::new();
-    for &(usage, color) in target {
+    for &(led, color) in target {
         let shown_color = if near(color, background, threshold) {
             background
         } else {
-            sent_color(&rest_groups, usage).unwrap_or(color)
+            sent_color(&rest_groups, led).unwrap_or(color)
         };
-        shown_after.set(usage, shown_color);
+        shown_after.set(led, shown_color);
     }
     Candidate {
         packets,
