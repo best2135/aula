@@ -1,4 +1,5 @@
 use crate::packet::Command;
+use crate::packet::PAYLOAD_LEN;
 use crate::packet::Packet;
 
 /// Decoded `0x4a` status reply. Byte 0 is the battery percentage
@@ -72,15 +73,25 @@ impl Online {
     }
 }
 
-/// An unsolicited `0x0a` event from the keyboard.
+/// An unsolicited `0x0a` event from the keyboard. Parsed once, at the
+/// packet boundary; the payload meanings are from the captures and the
+/// third-party source (see `docs/protocol/wireless.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// Byte 5 = 2: the keyboard woke up or went to sleep. Byte 6 is
-    /// the new online flag (1 = awake).
+    /// Payload `02 <online> ..`: the keyboard woke up or went to sleep.
+    /// The second byte is the new online flag (`1` = awake). Captures
+    /// show `02 01 00 00` (link up) arriving before or after the `0x07`
+    /// online query.
     OnlineChanged { online: bool },
-    /// Any other event packet, kept raw (payload bytes 5..19 area:
-    /// payload indices 0 and 1 are the event sub-mode and its value).
-    Other { sub: u8, value: u8 },
+    /// Payload `05 <v> 01 00`: follows each model ID reply by about
+    /// 2 ms. `<v>` ranged `0x53`..`0x5d` across the captures and is
+    /// unexplained.
+    ModelReply { value: u8 },
+    /// Payload `07 00 00 00`: follows a `0x02` per-key colors write,
+    /// sometimes repeated seconds later.
+    ColorsWritten,
+    /// Any other event payload, kept raw.
+    Unknown([u8; PAYLOAD_LEN]),
 }
 
 impl Event {
@@ -88,16 +99,14 @@ impl Event {
         if packet.command() != Command::Event {
             return None;
         }
-        let payload = packet.payload();
-        Some(if payload[0] == 2 {
-            Event::OnlineChanged {
-                online: payload[1] != 0,
-            }
-        } else {
-            Event::Other {
-                sub: payload[0],
-                value: payload[1],
-            }
+        let payload = *packet.payload();
+        Some(match payload {
+            [2, online, ..] => Event::OnlineChanged {
+                online: online != 0,
+            },
+            [5, value, 1, 0, ..] => Event::ModelReply { value },
+            [7, 0, 0, 0, ..] => Event::ColorsWritten,
+            _ => Event::Unknown(payload),
         })
     }
 }
