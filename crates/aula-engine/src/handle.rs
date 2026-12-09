@@ -20,7 +20,7 @@ use crate::state::State;
 /// Latest rendered frame, for on-screen previews.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameSnapshot {
-    /// The rendered colors, by HID usage ID.
+    /// The rendered colors, by LED index.
     pub frame: Frame,
     /// Loop-clock time the frame was rendered, in seconds.
     pub time_secs: f32,
