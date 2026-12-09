@@ -14,12 +14,20 @@ The OEM software is Windows-only. This project maps the keyboard's USB protocol 
 
 ## Setup
 
-Give your user access to the keyboard's HID nodes:
+Give your user access to the keyboard's HID nodes and, for
+`aula-input`, its keyinput nodes. The rule matches only the
+F75's USB IDs, so no other keyboard is exposed:
 
 ```sh
 sudo install -m 644 packaging/70-aula-f75.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
+sudo udevadm trigger --subsystem-match=input
 ```
+
+Reinstall the rule the same way after updating it, then replug
+the dongle (or reboot) so the input nodes pick up the new ACL.
+Without it, `aula-input` fails with a permission error naming
+this file.
 
 ## Build
 
