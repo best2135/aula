@@ -33,19 +33,27 @@ use crate::state::Event;
 use crate::state::State;
 use crate::state::step;
 
-/// Keys the fx engine renders for: every addressable F75 key, so the
+/// Keys the fx engine renders for: every F75 key, Fn included, so the
 /// frame the preview shows is exactly the frame the planner sends.
-fn key_positions() -> Vec<KeyPos> {
+/// `KeyPos` stays usage-based so key presses from `aula-input` (which
+/// arrive as HID usages) find their key's position; the parallel LED
+/// indexes map each rendered color into the frame, because realtime
+/// `0x88` packets address keys by LED index, not usage.
+fn render_keys() -> (Vec<KeyPos>, Vec<u8>) {
     F75_ANSI
         .keys
         .iter()
-        .filter(|key| key.is_addressable())
-        .map(|key| KeyPos {
-            usage: key.usage,
-            x: key.x,
-            y: key.y,
+        .map(|key| {
+            (
+                KeyPos {
+                    usage: key.usage,
+                    x: key.x,
+                    y: key.y,
+                },
+                key.led,
+            )
         })
-        .collect()
+        .unzip()
 }
 
 /// Owns everything the loop thread touches. The handle never sees
@@ -59,6 +67,8 @@ struct Runner {
     input: Option<InputSource>,
     audio: Option<AudioSource>,
     keys: Vec<KeyPos>,
+    /// LED index per entry in `keys`, same order.
+    leds: Vec<u8>,
     scratch: Vec<Rgb>,
     cmd_rx: mpsc::Receiver<Cmd>,
     shared: Arc<Mutex<Shared>>,
@@ -124,7 +134,9 @@ impl Runner {
         }
     }
 
-    /// Render one frame for the addressable keys and count it.
+    /// Render one frame for every key and count it. Each key's color
+    /// goes into the frame at its LED index; the fx positions stay
+    /// usage-based so input events still find keys by HID usage.
     fn render(&mut self, t: f32) -> Frame {
         if self.scratch.len() < self.keys.len() {
             self.scratch.resize(self.keys.len(), Rgb::new(0, 0, 0));
@@ -132,10 +144,10 @@ impl Runner {
         self.fx.render(&self.keys, t, &mut self.scratch);
         self.lock_shared().stats.frames_rendered += 1;
         Frame::from_entries(
-            self.keys
+            self.leds
                 .iter()
                 .zip(self.scratch.iter())
-                .map(|(key, color)| (key.usage, *color)),
+                .map(|(led, color)| (*led, *color)),
         )
     }
 
@@ -317,6 +329,7 @@ pub(crate) fn run(
     } else {
         None
     };
+    let (keys, leds) = render_keys();
     let runner = Runner {
         config,
         fx,
@@ -324,7 +337,8 @@ pub(crate) fn run(
         conn: None,
         input,
         audio,
-        keys: key_positions(),
+        keys,
+        leds,
         scratch: Vec::new(),
         cmd_rx,
         shared,

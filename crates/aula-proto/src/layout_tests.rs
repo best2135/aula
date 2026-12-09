@@ -94,19 +94,19 @@ fn rows_fit_within_width_without_gaps_between_neighbours() {
 }
 
 #[test]
-fn addressable_keys_have_unique_hid_usages() {
+fn keys_with_usages_have_unique_hid_usages() {
     let mut seen = [false; 256];
     for k in F75_ANSI.keys {
-        if !k.is_addressable() {
+        if !k.has_usage() {
             continue;
         }
         let slot = &mut seen[k.usage as usize];
         assert!(!*slot, "usage {:#04x} used twice (at {:?})", k.usage, k.id);
         *slot = true;
     }
-    // 79 of the 80 keys are addressable: only Fn has no usage.
-    let addressable = F75_ANSI.keys.iter().filter(|k| k.is_addressable()).count();
-    assert_eq!(addressable, 79);
+    // 79 of the 80 keys have a usage: only Fn has none.
+    let with_usage = F75_ANSI.keys.iter().filter(|k| k.has_usage()).count();
+    assert_eq!(with_usage, 79);
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn space_is_usage_0x2c_and_lookup_round_trips() {
     assert_eq!(space.usage, 0x2C);
     assert_eq!(F75_ANSI.by_usage(0x2C), Some(space));
     for k in F75_ANSI.keys {
-        if k.is_addressable() {
+        if k.has_usage() {
             assert_eq!(F75_ANSI.by_usage(k.usage), Some(k));
         }
     }
@@ -123,11 +123,29 @@ fn space_is_usage_0x2c_and_lookup_round_trips() {
 }
 
 #[test]
-fn fn_key_is_present_but_not_addressable() {
+fn fn_key_has_no_usage_but_has_an_led() {
     let function = F75_ANSI.key(KeyId::Fn).expect("Fn is present");
     assert_eq!(function.usage, 0);
-    assert!(!function.is_addressable());
+    assert!(!function.has_usage());
+    assert_eq!(function.led, 53);
     assert_eq!(F75_ANSI.by_usage(0), None);
+}
+
+#[test]
+fn every_key_has_a_unique_led_index() {
+    let mut seen = [false; 256];
+    for k in F75_ANSI.keys {
+        let slot = &mut seen[k.led as usize];
+        assert!(!*slot, "LED {} used twice (at {:?})", k.led, k.id);
+        *slot = true;
+        // Every key, Fn included, is addressable by LED index.
+        assert_eq!(F75_ANSI.by_led(k.led), Some(k));
+    }
+    assert_eq!(F75_ANSI.keys.len(), 80);
+    assert_eq!(F75_ANSI.key(KeyId::Space).unwrap().led, 35);
+    assert_eq!(F75_ANSI.key(KeyId::U).unwrap().led, 44);
+    assert_eq!(F75_ANSI.key(KeyId::Fn).unwrap().led, 53);
+    assert_eq!(F75_ANSI.by_led(6), None);
 }
 
 #[test]
@@ -140,6 +158,7 @@ fn lookup_misses_return_none() {
     };
     assert_eq!(layout.key(KeyId::Space), None);
     assert_eq!(layout.by_usage(0x2C), None);
+    assert_eq!(layout.by_led(35), None);
 }
 
 #[test]

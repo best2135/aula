@@ -6,7 +6,7 @@ use std::time::Duration;
 use aula_engine::{Config, EngineHandle, Stats};
 use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
-use aula_proto::{Model, Packet, model_query, per_key, solid};
+use aula_proto::{F75_ANSI, Model, Packet, Rgb, model_query, per_key, solid};
 use clap::{Parser, Subcommand};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -15,6 +15,8 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 const DEFAULT_FPS: u32 = 30;
 /// Default inter-packet gap for `aula play`, matching `aula_engine::Config`.
 const DEFAULT_GAP_MS: u64 = 0;
+/// Default per-key pause for `aula identify`.
+const DEFAULT_IDENTIFY_DELAY_MS: u64 = 600;
 
 #[derive(Parser)]
 #[command(name = "aula", about = "Probe and light an AULA F75/F99 keyboard")]
@@ -34,13 +36,27 @@ enum Command {
         /// Color as `RRGGBB`.
         rgb: String,
     },
-    /// Set per-key colors: `aula keys 00ff00 2c` (usages in hex).
+    /// Set per-key colors: `aula keys 00ff00 space` (key names,
+    /// case-insensitive). Raw LED indexes go with `--led 35`.
     Keys {
         /// Color as `RRGGBB`, applied to every listed key.
         rgb: String,
-        /// HID usage IDs in hex, e.g. `2c` for Space.
-        usages: Vec<String>,
+        /// Key names, e.g. `esc`, `f1`, `a`, `space`, `lshift`, `fn`, `up`.
+        keys: Vec<String>,
+        /// Raw LED indexes, repeatable, e.g. `--led 35` for Space.
+        #[arg(long = "led")]
+        led: Vec<u8>,
     },
+    /// Light one key at a time (that key white, the rest dim blue) in
+    /// layout order, printing each key name as it lights. Watch the
+    /// board to check the key map.
+    Identify {
+        /// Pause per key, in milliseconds.
+        #[arg(long = "delay-ms", default_value_t = DEFAULT_IDENTIFY_DELAY_MS)]
+        delay_ms: u64,
+    },
+    /// Turn every light off (solid black).
+    Off,
     /// Send one raw 20-byte packet. Only command bytes documented in
     /// `docs/protocol/wireless.md` (05, 07, 88) are allowed.
     Raw {
@@ -275,6 +291,34 @@ fn run_play(effect: &str, fps: u32, gap_ms: u64, seconds: u64) -> Result<(), Run
     Ok(())
 }
 
+fn run_identify(delay_ms: u64) -> Result<(), RunError> {
+    use std::io::Write;
+
+    let conn = open_first()?;
+    print_device(conn.info());
+    let white = Rgb::new(255, 255, 255);
+    let dim_blue = Rgb::new(0, 0, 64);
+    let all_leds: Vec<u8> = F75_ANSI.keys.iter().map(|key| key.led).collect();
+    for key in F75_ANSI.keys {
+        let others: Vec<u8> = all_leds
+            .iter()
+            .copied()
+            .filter(|&led| led != key.led)
+            .collect();
+        let packets = per_key([
+            (white, std::slice::from_ref(&key.led)),
+            (dim_blue, others.as_slice()),
+        ]);
+        for packet in &packets {
+            conn.send(packet).map_err(RunError::from)?;
+        }
+        println!("{}", parse::key_name(key.id));
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(Duration::from_millis(delay_ms));
+    }
+    Ok(())
+}
+
 fn run(command: Command) -> Result<(), RunError> {
     match command {
         Command::List => {
@@ -307,23 +351,38 @@ fn run(command: Command) -> Result<(), RunError> {
             print_device(conn.info());
             send_and_observe(&conn, &solid(color))
         }
-        Command::Keys { rgb, usages } => {
-            if usages.is_empty() {
-                return Err("keys needs at least one HID usage".to_string().into());
+        Command::Keys { rgb, keys, led } => {
+            if keys.is_empty() && led.is_empty() {
+                return Err(format!(
+                    "keys needs at least one key name or --led index; valid names: {}",
+                    parse::valid_key_names()
+                )
+                .into());
             }
             let color = parse::parse_rgb(&rgb).map_err(RunError::from)?;
-            let mut keys = Vec::with_capacity(usages.len());
-            for usage in &usages {
-                keys.push(parse::parse_usage(usage).map_err(RunError::from)?);
+            let mut leds: Vec<u8> = Vec::with_capacity(keys.len() + led.len());
+            for name in &keys {
+                let id = parse::parse_key_name(name).map_err(RunError::from)?;
+                let Some(key) = F75_ANSI.key(id) else {
+                    return Err(format!("key {name:?} is not in the F75 layout").into());
+                };
+                leds.push(key.led);
             }
+            leds.extend(led.iter().copied());
             let conn = open_first()?;
             print_device(conn.info());
-            let packets = per_key([(color, keys.as_slice())]);
+            let packets = per_key([(color, leds.as_slice())]);
             for packet in &packets {
                 conn.send(packet).map_err(RunError::from)?;
                 println!("sent: {packet:?}");
             }
             observe_reply(&conn)
+        }
+        Command::Identify { delay_ms } => run_identify(delay_ms),
+        Command::Off => {
+            let conn = open_first()?;
+            print_device(conn.info());
+            send_and_observe(&conn, &solid(Rgb::new(0, 0, 0)))
         }
         Command::Raw { hex } => {
             let bytes = parse::parse_hex_bytes(&hex).map_err(RunError::from)?;

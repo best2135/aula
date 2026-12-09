@@ -45,10 +45,10 @@ Each key carries its USB HID usage ID, keyboard page `0x07` (Space is
 `docs/protocol/wireless.md`). Modifiers carry `0xE0`-`0xE5`.
 
 Fn has no usage on that page — it is a firmware layer key — so its
-usage is `0` and `Key::is_addressable()` returns `false` for it. It
-still has an LED, but no usage names it in a per-key color packet.
-Whether the keyboard accepts modifier usages (`0xE0`-`0xE5`) in those
-packets is unconfirmed (see open questions).
+usage is `0` and `Key::has_usage()` returns `false` for it. Per-key
+lighting packets address keys by LED index, not usage (Space is LED
+35, U is 44, Fn is 53), and every key carries its LED index in
+`Key::led`, Fn included.
 
 ## Sources and disagreement
 
@@ -88,11 +88,7 @@ the ANSI layout is modeled here.
 
 ## Open questions
 
-- Which LED index each key has on the wired protocol is unknown; the
-  wireless per-key packet addresses keys by HID usage instead.
-- Whether modifier usages and the Fn position are accepted by the
-  wireless per-key lighting command (`0x88`, captured on the F99, not
-  yet confirmed on an F75).
+- Which LED index each key has on the wired protocol.
 - Exact cluster gaps and the knob diameter: normalized from photos,
   not measured on a real unit.
 - The knob's protocol identity (volume/media codes, press behavior)

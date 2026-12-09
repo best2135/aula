@@ -7,7 +7,7 @@ const RED: Rgb = Rgb::new(255, 0, 0);
 const BLUE: Rgb = Rgb::new(0, 0, 255);
 const BLACK: Rgb = Rgb::new(0, 0, 0);
 
-/// 84 distinct HID usages, as on the F75.
+/// 84 distinct LED indexes, as on the F75.
 fn keys84() -> Vec<u8> {
     (1..=84).collect()
 }
@@ -166,6 +166,10 @@ fn threshold_zero_groups_only_exact_colors() {
 #[test]
 fn keyframe_timer_as_data_expires_at_interval_and_on_request() {
     let frame = Frame::from_entries([(1, RED), (2, BLUE)]);
+    assert_eq!(
+        Planner::DEFAULT_KEYFRAME_INTERVAL,
+        Duration::from_millis(900)
+    );
     let mut planner = Planner::new().with_keyframe_interval(Duration::from_secs(2));
 
     let plan = planner.plan(&frame, Duration::ZERO);
@@ -211,7 +215,7 @@ fn empty_first_frame_is_1_solid_black_packet() {
 }
 
 #[test]
-fn frame_stores_by_usage_and_iterates_in_order() {
+fn frame_stores_by_led_and_iterates_in_order() {
     let mut frame = Frame::new();
     assert!(frame.is_empty());
     frame.set(30, BLUE);

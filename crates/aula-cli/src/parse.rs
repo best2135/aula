@@ -1,4 +1,4 @@
-use aula_proto::{PACKET_LEN, Packet, REPORT_ID, Rgb};
+use aula_proto::{F75_ANSI, KeyId, PACKET_LEN, Packet, REPORT_ID, Rgb};
 
 /// Command bytes documented in `docs/protocol/wireless.md`. `aula raw`
 /// refuses anything else.
@@ -19,16 +19,112 @@ pub fn parse_rgb(s: &str) -> Result<Rgb, String> {
     Ok(Rgb::new(pair(0)?, pair(2)?, pair(4)?))
 }
 
-/// Parses one HID usage ID in hex, with an optional `0x` prefix (`2c`, `0x2C`).
-pub fn parse_usage(s: &str) -> Result<u8, String> {
-    let hex = s
-        .strip_prefix("0x")
-        .or_else(|| s.strip_prefix("0X"))
-        .unwrap_or(s);
-    if hex.is_empty() || hex.len() > 2 {
-        return Err(format!("usage {s:?} is not a 1-2 digit hex HID usage"));
+/// The canonical CLI name of a key (`space`, `esc`, `lshift`, `up`).
+pub fn key_name(id: KeyId) -> &'static str {
+    match id {
+        KeyId::Esc => "esc",
+        KeyId::F1 => "f1",
+        KeyId::F2 => "f2",
+        KeyId::F3 => "f3",
+        KeyId::F4 => "f4",
+        KeyId::F5 => "f5",
+        KeyId::F6 => "f6",
+        KeyId::F7 => "f7",
+        KeyId::F8 => "f8",
+        KeyId::F9 => "f9",
+        KeyId::F10 => "f10",
+        KeyId::F11 => "f11",
+        KeyId::F12 => "f12",
+        KeyId::Grave => "grave",
+        KeyId::Num1 => "1",
+        KeyId::Num2 => "2",
+        KeyId::Num3 => "3",
+        KeyId::Num4 => "4",
+        KeyId::Num5 => "5",
+        KeyId::Num6 => "6",
+        KeyId::Num7 => "7",
+        KeyId::Num8 => "8",
+        KeyId::Num9 => "9",
+        KeyId::Num0 => "0",
+        KeyId::Minus => "minus",
+        KeyId::Equal => "equal",
+        KeyId::Backspace => "backspace",
+        KeyId::Delete => "delete",
+        KeyId::Tab => "tab",
+        KeyId::Q => "q",
+        KeyId::W => "w",
+        KeyId::E => "e",
+        KeyId::R => "r",
+        KeyId::T => "t",
+        KeyId::Y => "y",
+        KeyId::U => "u",
+        KeyId::I => "i",
+        KeyId::O => "o",
+        KeyId::P => "p",
+        KeyId::LeftBracket => "leftbracket",
+        KeyId::RightBracket => "rightbracket",
+        KeyId::Backslash => "backslash",
+        KeyId::PageUp => "pageup",
+        KeyId::CapsLock => "capslock",
+        KeyId::A => "a",
+        KeyId::S => "s",
+        KeyId::D => "d",
+        KeyId::F => "f",
+        KeyId::G => "g",
+        KeyId::H => "h",
+        KeyId::J => "j",
+        KeyId::K => "k",
+        KeyId::L => "l",
+        KeyId::Semicolon => "semicolon",
+        KeyId::Apostrophe => "apostrophe",
+        KeyId::Enter => "enter",
+        KeyId::PageDown => "pagedown",
+        KeyId::LeftShift => "lshift",
+        KeyId::Z => "z",
+        KeyId::X => "x",
+        KeyId::C => "c",
+        KeyId::V => "v",
+        KeyId::B => "b",
+        KeyId::N => "n",
+        KeyId::M => "m",
+        KeyId::Comma => "comma",
+        KeyId::Period => "period",
+        KeyId::Slash => "slash",
+        KeyId::RightShift => "rshift",
+        KeyId::UpArrow => "up",
+        KeyId::End => "end",
+        KeyId::LeftControl => "lctrl",
+        KeyId::LeftGui => "lgui",
+        KeyId::LeftAlt => "lalt",
+        KeyId::Space => "space",
+        KeyId::Fn => "fn",
+        KeyId::RightControl => "rctrl",
+        KeyId::LeftArrow => "left",
+        KeyId::DownArrow => "down",
+        KeyId::RightArrow => "right",
     }
-    u8::from_str_radix(hex, 16).map_err(|_| format!("usage {s:?} is not a hex HID usage"))
+}
+
+/// Every valid key name, in layout order.
+pub fn valid_key_names() -> String {
+    F75_ANSI
+        .keys
+        .iter()
+        .map(|k| key_name(k.id))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Parses a key name case-insensitively (`Space`, `SPACE` and `space`
+/// are the same key). The error lists every valid name.
+pub fn parse_key_name(s: &str) -> Result<KeyId, String> {
+    let lowered = s.to_ascii_lowercase();
+    F75_ANSI
+        .keys
+        .iter()
+        .find(|k| key_name(k.id) == lowered)
+        .map(|k| k.id)
+        .ok_or_else(|| format!("unknown key name {s:?}; valid names: {}", valid_key_names()))
 }
 
 /// Parses hex bytes given as one string (`1305..19`) or several
