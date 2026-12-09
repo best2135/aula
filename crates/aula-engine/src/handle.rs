@@ -1,0 +1,245 @@
+//! The handle the rest of the app (and the CLI) drives the loop with.
+//!
+//! [`EngineHandle::start`] spawns the loop thread; every method on the
+//! handle is a short channel send or a short lock, never a wait on the
+//! loop. Dropping the handle stops the loop and joins its thread.
+
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::thread;
+
+use aula_fx::Effect;
+use aula_fx::ParamValue;
+use aula_proto::Frame;
+
+use crate::state::State;
+
+/// Latest rendered frame, for on-screen previews.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameSnapshot {
+    /// The rendered colors, by HID usage ID.
+    pub frame: Frame,
+    /// Loop-clock time the frame was rendered, in seconds.
+    pub time_secs: f32,
+}
+
+/// Counters since the loop started. The CLI diffs these once a second
+/// to print per-second stats; the UI can read totals at any time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Frames rendered (sent or preview-only).
+    pub frames_rendered: u64,
+    /// Packets written to the dongle without error.
+    pub packets_sent: u64,
+    /// Packet sends that failed. One failure also drops the machine to
+    /// its retry state, so this stays small unless the link is bad.
+    pub send_errors: u64,
+    /// Plans of each kind, as counted from `aula_proto::PlanKind`.
+    pub plans_nothing: u64,
+    /// Plans of each kind, as counted from `aula_proto::PlanKind`.
+    pub plans_delta: u64,
+    /// Plans of each kind, as counted from `aula_proto::PlanKind`.
+    pub plans_keyframe: u64,
+    /// Plans of each kind, as counted from `aula_proto::PlanKind`.
+    pub plans_solid: u64,
+}
+
+/// What the loop thread should be told to do. Applied on the loop
+/// thread between ticks, in the order sent.
+pub(crate) enum Cmd {
+    SetEffect(Effect),
+    SetParam(String, ParamValue),
+    SetBrightness(f32),
+    SetGamma(f32),
+    Stop,
+}
+
+/// Everything the handle and the loop thread share.
+pub(crate) struct Shared {
+    pub(crate) state: State,
+    pub(crate) stats: Stats,
+    /// Source ends of per-subscriber forwarder threads. Sending here
+    /// never blocks (unbounded), and a dead subscriber is pruned when
+    /// its send fails.
+    subscribers: Vec<mpsc::Sender<FrameSnapshot>>,
+}
+
+impl Shared {
+    fn new() -> Shared {
+        Shared {
+            state: State::Disconnected,
+            stats: Stats::default(),
+            subscribers: Vec::new(),
+        }
+    }
+
+    /// Publish one rendered frame to every live subscriber. Never
+    /// blocks: the channels are unbounded and the forwarders collapse
+    /// backlogs down to the latest frame.
+    pub(crate) fn publish(&mut self, snapshot: FrameSnapshot) {
+        self.subscribers
+            .retain(|sender| sender.send(snapshot).is_ok());
+    }
+}
+
+/// Loop-thread settings, fixed at [`EngineHandle::start`]. Effects,
+/// parameters and brightness are changed live through the handle.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The effect to render first.
+    pub effect: Effect,
+    /// Master brightness, `0.0..=1.0`.
+    pub brightness: f32,
+    /// Target frame rate. Clamped into `1..=240` at start; the loop
+    /// drops missed intervals rather than bursting to catch up.
+    pub fps: u32,
+    /// Sleep between packets of one frame's plan.
+    pub gap: std::time::Duration,
+    /// Open the dongle and send packets. When false the loop still
+    /// renders and publishes frames, but opens nothing and sends
+    /// nothing: preview-only mode for the on-screen keyboard.
+    pub connect: bool,
+    /// Read F75 key presses and feed them to the effect. Best-effort:
+    /// if the nodes cannot be opened the loop runs without them.
+    pub input: bool,
+    /// Capture output audio and feed its bands to the effect.
+    /// Best-effort, like `input`.
+    pub audio: bool,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            effect: Effect::static_default(),
+            brightness: 1.0,
+            fps: 30,
+            gap: std::time::Duration::from_millis(2),
+            connect: true,
+            input: true,
+            audio: true,
+        }
+    }
+}
+
+/// Handle to the running loop thread. Stops the loop when dropped.
+pub struct EngineHandle {
+    shared: Arc<Mutex<Shared>>,
+    cmd: mpsc::Sender<Cmd>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl EngineHandle {
+    /// Spawn the loop thread with `config` and return its handle.
+    /// The loop starts in [`State::Disconnected`] and connects at once.
+    pub fn start(config: Config) -> EngineHandle {
+        let shared = Arc::new(Mutex::new(Shared::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_shared = Arc::clone(&shared);
+        let thread_stop = Arc::clone(&stop);
+        let thread = thread::Builder::new()
+            .name("aula-engine".to_owned())
+            .spawn(move || crate::runner::run(config, cmd_rx, thread_shared, thread_stop))
+            .ok();
+        EngineHandle {
+            shared,
+            cmd: cmd_tx,
+            stop,
+            thread,
+        }
+    }
+
+    fn lock_shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Switch the running effect. Takes effect at the next tick.
+    /// Returns false only if the loop thread is already gone.
+    pub fn set_effect(&self, effect: Effect) -> bool {
+        self.cmd.send(Cmd::SetEffect(effect)).is_ok()
+    }
+
+    /// Set one named parameter of the running effect (or a master
+    /// parameter such as `brightness` or `gamma`). Unknown names are
+    /// ignored by the loop. Returns false only if the loop is gone.
+    pub fn set_param(&self, name: &str, value: ParamValue) -> bool {
+        self.cmd.send(Cmd::SetParam(name.to_owned(), value)).is_ok()
+    }
+
+    /// Set master brightness, clamped to `0.0..=1.0` by the fx engine.
+    pub fn set_brightness(&self, value: f32) -> bool {
+        self.cmd.send(Cmd::SetBrightness(value)).is_ok()
+    }
+
+    /// Set master gamma, clamped by the fx engine.
+    pub fn set_gamma(&self, value: f32) -> bool {
+        self.cmd.send(Cmd::SetGamma(value)).is_ok()
+    }
+
+    /// Subscribe to rendered frames for an on-screen preview.
+    ///
+    /// Latest-wins: at most one frame is ever queued for the caller,
+    /// and a slow caller skips intermediate frames instead of building
+    /// a backlog. Receiving never blocks the loop thread. The returned
+    /// receiver reports a disconnect once the loop stops.
+    pub fn subscribe_frames(&self) -> mpsc::Receiver<FrameSnapshot> {
+        let (source_tx, source_rx) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::sync_channel(1);
+        self.lock_shared().subscribers.push(source_tx);
+        // Forwarder: coalesce everything the loop published into the
+        // newest frame, then hand that one frame to the caller. It
+        // blocks on the bounded channel, never the loop.
+        let _ = thread::Builder::new()
+            .name("aula-engine-frames".to_owned())
+            .spawn(move || {
+                while let Ok(first) = source_rx.recv() {
+                    // Collapse any backlog down to the latest frame.
+                    let mut latest = first;
+                    while let Ok(newer) = source_rx.try_recv() {
+                        latest = newer;
+                    }
+                    if out_tx.send(latest).is_err() {
+                        return;
+                    }
+                }
+            });
+        out_rx
+    }
+
+    /// The loop's current mode, with the data valid in it.
+    pub fn status(&self) -> State {
+        self.lock_shared().state
+    }
+
+    /// Counters since the loop started.
+    pub fn stats(&self) -> Stats {
+        self.lock_shared().stats
+    }
+
+    /// Ask the loop to stop. The thread exits at its next tick (and
+    /// within a pacing slice); dropping the handle also joins it.
+    /// Idempotent: stopping an already-stopped loop does nothing.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.cmd.send(Cmd::Stop);
+    }
+}
+
+impl Drop for EngineHandle {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "handle_tests.rs"]
+mod tests;

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/aula-audio",
     "crates/aula-cli",
+    "crates/aula-engine",
     "crates/aula-fx",
     "crates/aula-hid",
     "crates/aula-input",

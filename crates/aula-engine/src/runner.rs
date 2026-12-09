@@ -1,0 +1,336 @@
+//! The loop thread: executes the [`Action`]s [`crate::state::step`]
+//! returns. All I/O lives here — opening the dongle, reading key and
+//! audio events, rendering a frame, planning packets and sending
+//! them — and `step` only ever sees the outcomes as [`Event`]s.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::time::Duration;
+use std::time::Instant;
+
+use aula_audio::AudioSource;
+use aula_fx::Engine as FxEngine;
+use aula_fx::Event as FxEvent;
+use aula_fx::KeyPos;
+use aula_hid::Connection;
+use aula_input::InputSource;
+use aula_proto::F75_ANSI;
+use aula_proto::Frame;
+use aula_proto::PlanKind;
+use aula_proto::Planner;
+use aula_proto::Rgb;
+
+use crate::handle::Cmd;
+use crate::handle::Config;
+use crate::handle::FrameSnapshot;
+use crate::handle::Shared;
+use crate::state::Action;
+use crate::state::Event;
+use crate::state::State;
+use crate::state::step;
+
+/// Keys the fx engine renders for: every addressable F75 key, so the
+/// frame the preview shows is exactly the frame the planner sends.
+fn key_positions() -> Vec<KeyPos> {
+    F75_ANSI
+        .keys
+        .iter()
+        .filter(|key| key.is_addressable())
+        .map(|key| KeyPos {
+            usage: key.usage,
+            x: key.x,
+            y: key.y,
+        })
+        .collect()
+}
+
+/// Owns everything the loop thread touches. The handle never sees
+/// these; outcomes go back through the pure `step` and the shared
+/// status/stats the handle reads.
+struct Runner {
+    config: Config,
+    fx: FxEngine,
+    planner: Planner,
+    conn: Option<Connection>,
+    input: Option<InputSource>,
+    audio: Option<AudioSource>,
+    keys: Vec<KeyPos>,
+    scratch: Vec<Rgb>,
+    cmd_rx: mpsc::Receiver<Cmd>,
+    shared: Arc<Mutex<Shared>>,
+    stop_flag: Arc<AtomicBool>,
+    started: Instant,
+    /// Loop-clock time has been advanced in step with `started`.
+    stop_requested: bool,
+}
+
+impl Runner {
+    fn now(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn lock_shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn set_state(&self, state: State) {
+        self.lock_shared().state = state;
+    }
+
+    /// Apply every queued command. Returns true when a stop was
+    /// requested (by command or by the handle's drop flag).
+    fn drain_commands(&mut self) -> bool {
+        if self.stop_flag.load(Ordering::SeqCst) {
+            self.stop_requested = true;
+        }
+        while let Ok(cmd) = self.cmd_rx.try_recv() {
+            match cmd {
+                Cmd::SetEffect(effect) => self.fx.set_effect(effect),
+                Cmd::SetParam(name, value) => {
+                    self.fx.set_param(&name, value);
+                }
+                Cmd::SetBrightness(value) => self.fx.set_brightness(value),
+                Cmd::SetGamma(value) => self.fx.set_gamma(value),
+                Cmd::Stop => self.stop_requested = true,
+            }
+        }
+        self.stop_requested
+    }
+
+    /// Feed queued key presses and the latest audio bands to the fx
+    /// engine. Both sources are best-effort at open; a missing one
+    /// simply never feeds.
+    fn feed_inputs(&mut self, t: f32) {
+        if let Some(input) = &self.input {
+            while let Some(event) = input.try_recv() {
+                if event.down {
+                    self.fx.event(&FxEvent::KeyDown {
+                        usage: event.usage,
+                        t,
+                    });
+                }
+            }
+        }
+        if let Some(audio) = &self.audio {
+            self.fx.event(&FxEvent::Audio {
+                bands: audio.bands(),
+            });
+        }
+    }
+
+    /// Render one frame for the addressable keys and count it.
+    fn render(&mut self, t: f32) -> Frame {
+        if self.scratch.len() < self.keys.len() {
+            self.scratch.resize(self.keys.len(), Rgb::new(0, 0, 0));
+        }
+        self.fx.render(&self.keys, t, &mut self.scratch);
+        self.lock_shared().stats.frames_rendered += 1;
+        Frame::from_entries(
+            self.keys
+                .iter()
+                .zip(self.scratch.iter())
+                .map(|(key, color)| (key.usage, *color)),
+        )
+    }
+
+    fn publish(&self, frame: Frame, t: f32) {
+        self.lock_shared().publish(FrameSnapshot {
+            frame,
+            time_secs: t,
+        });
+    }
+
+    fn count_plan(&self, kind: PlanKind) {
+        let mut shared = self.lock_shared();
+        match kind {
+            PlanKind::Nothing => shared.stats.plans_nothing += 1,
+            PlanKind::Delta => shared.stats.plans_delta += 1,
+            PlanKind::Keyframe => shared.stats.plans_keyframe += 1,
+            PlanKind::Solid => shared.stats.plans_solid += 1,
+        }
+    }
+
+    /// Discover and open the dongle. Sends nothing: connection state
+    /// is established by opening the hidraw node alone.
+    fn try_connect(&mut self) -> Event {
+        let now = self.now();
+        if !self.config.connect {
+            // Preview-only mode: pretend the wire is always up.
+            return Event::Connected { now };
+        }
+        let opened = aula_hid::find().and_then(|info| Connection::open(&info));
+        match opened {
+            Ok(conn) => {
+                self.conn = Some(conn);
+                Event::Connected { now }
+            }
+            Err(_) => Event::ConnectFailed { now },
+        }
+    }
+
+    /// Send one plan's packets with the configured inter-packet gap.
+    /// A failure drops the connection: whatever partial frame went out
+    /// is unknown, and recovery re-establishes it with a keyframe.
+    fn send_plan(&mut self, packets: &[aula_proto::Packet]) -> Result<(), ()> {
+        if !self.config.connect {
+            return Ok(());
+        }
+        let Some(conn) = &self.conn else {
+            return Err(());
+        };
+        for (index, packet) in packets.iter().enumerate() {
+            if index > 0 && !self.config.gap.is_zero() {
+                std::thread::sleep(self.config.gap);
+            }
+            match conn.send(packet) {
+                Ok(()) => self.lock_shared().stats.packets_sent += 1,
+                Err(_) => {
+                    self.lock_shared().stats.send_errors += 1;
+                    self.conn = None;
+                    return Err(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Execute actions, feeding outcomes back through `step` until the
+    /// queue drains. Returns true when the loop should exit.
+    fn execute(&mut self, mut state: State, actions: Vec<Action>) -> (State, bool) {
+        let mut queue: VecDeque<Action> = actions.into();
+        while let Some(action) = queue.pop_front() {
+            match action {
+                Action::Connect => {
+                    let event = self.try_connect();
+                    let (next, effects) = step(state, event);
+                    state = next;
+                    self.set_state(state);
+                    queue.extend(effects);
+                }
+                Action::RenderAndSend { keyframe } => {
+                    let now = self.now();
+                    let t = now.as_secs_f32();
+                    self.feed_inputs(t);
+                    let frame = self.render(t);
+                    self.publish(frame, t);
+                    if keyframe {
+                        self.planner.request_keyframe();
+                    }
+                    let plan = self.planner.plan(&frame, now);
+                    self.count_plan(plan.kind);
+                    if self.send_plan(&plan.packets).is_err() {
+                        let (next, effects) = step(state, Event::SendFailed { now: self.now() });
+                        state = next;
+                        self.set_state(state);
+                        queue.extend(effects);
+                    }
+                }
+                Action::RenderOnly => {
+                    let t = self.now().as_secs_f32();
+                    self.feed_inputs(t);
+                    let frame = self.render(t);
+                    self.publish(frame, t);
+                }
+                Action::Shutdown => return (state, true),
+            }
+        }
+        (state, false)
+    }
+
+    /// Sleep until `deadline` in short slices so stops and commands
+    /// stay responsive. Returns true when a stop was requested.
+    fn sleep_until(&mut self, deadline: Instant) -> bool {
+        loop {
+            if self.drain_commands() {
+                return true;
+            }
+            let remaining = deadline.checked_duration_since(Instant::now());
+            let Some(remaining) = remaining else {
+                return false;
+            };
+            if remaining.is_zero() {
+                return false;
+            }
+            let slice = remaining.min(Duration::from_millis(5));
+            std::thread::sleep(slice);
+        }
+    }
+
+    fn run(mut self) {
+        let fps = self.config.fps.clamp(1, 240);
+        let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+        let (mut state, mut actions) = step(State::Disconnected, Event::Start);
+        self.set_state(state);
+        let mut deadline = self.started + interval;
+        loop {
+            let (next, shutdown) = self.execute(state, std::mem::take(&mut actions));
+            state = next;
+            if shutdown {
+                break;
+            }
+            if self.sleep_until(deadline) {
+                let (next, effects) = step(state, Event::Stop);
+                state = next;
+                self.set_state(state);
+                let (_, shutdown) = self.execute(state, effects);
+                if shutdown {
+                    break;
+                }
+                break;
+            }
+            // Advance by one interval; if sending overran it, skip the
+            // missed frames instead of bursting to catch up.
+            let now = Instant::now();
+            deadline = (deadline + interval).max(now + interval);
+            let (next, effects) = step(state, Event::Tick { now: self.now() });
+            state = next;
+            self.set_state(state);
+            actions = effects;
+        }
+        self.set_state(State::Stopped);
+    }
+}
+
+/// Loop-thread entry point. Opens the best-effort inputs, then runs
+/// the state machine until stopped.
+pub(crate) fn run(
+    config: Config,
+    cmd_rx: mpsc::Receiver<Cmd>,
+    shared: Arc<Mutex<Shared>>,
+    stop_flag: Arc<AtomicBool>,
+) {
+    let mut fx = FxEngine::new(config.effect.clone());
+    fx.set_brightness(config.brightness);
+    let input = if config.input {
+        InputSource::open().ok()
+    } else {
+        None
+    };
+    let audio = if config.audio {
+        AudioSource::start().ok()
+    } else {
+        None
+    };
+    let runner = Runner {
+        config,
+        fx,
+        planner: Planner::new(),
+        conn: None,
+        input,
+        audio,
+        keys: key_positions(),
+        scratch: Vec::new(),
+        cmd_rx,
+        shared,
+        stop_flag,
+        started: Instant::now(),
+        stop_requested: false,
+    };
+    runner.run();
+}

@@ -71,9 +71,22 @@ dependencies = [
 name = "aula-cli"
 version = "0.0.1"
 dependencies = [
+ "aula-engine",
+ "aula-fx",
  "aula-hid",
  "aula-proto",
  "clap",
+]
+
+[[package]]
+name = "aula-engine"
+version = "0.0.1"
+dependencies = [
+ "aula-audio",
+ "aula-fx",
+ "aula-hid",
+ "aula-input",
+ "aula-proto",
 ]
 
 [[package]]
