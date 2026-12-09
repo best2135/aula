@@ -11,11 +11,31 @@ const CHECKSUM: usize = PACKET_LEN - 1;
 /// Command byte (packet byte 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    /// Set the keymap matrix (sub-mode selects the layer).
+    SetMatrix,
+    /// Set the per-key color table.
+    SetColors,
+    /// Set the LED settings block.
+    SetLed,
     /// Ask for the model ID. The reply carries it at byte 10.
     ModelId,
-    /// First command the OEM software sends. Purpose unknown.
+    /// Online (awake?) query.
     Hello,
-    /// LED color data.
+    /// Set the RGB palette table.
+    SetRgbTable,
+    /// Unsolicited event from the keyboard.
+    Event,
+    /// Get the keymap matrix: `SetMatrix | 0x40`.
+    GetMatrix,
+    /// Get the per-key color table: `SetColors | 0x40`.
+    GetColors,
+    /// Get the LED settings block: `SetLed | 0x40`.
+    GetLed,
+    /// Get the RGB palette table: `SetRgbTable | 0x40`.
+    GetRgbTable,
+    /// Get status (battery).
+    GetStatus,
+    /// Realtime LED color data.
     Lighting,
     /// Write a configuration stream. The device echoes each packet back.
     ConfigWrite,
@@ -31,8 +51,18 @@ pub enum Command {
 impl Command {
     pub fn byte(self) -> u8 {
         match self {
+            Command::SetMatrix => 0x01,
+            Command::SetColors => 0x02,
+            Command::SetLed => 0x04,
             Command::ModelId => 0x05,
             Command::Hello => 0x07,
+            Command::SetRgbTable => 0x09,
+            Command::Event => 0x0a,
+            Command::GetMatrix => 0x41,
+            Command::GetColors => 0x42,
+            Command::GetLed => 0x44,
+            Command::GetRgbTable => 0x49,
+            Command::GetStatus => 0x4a,
             Command::Lighting => 0x88,
             Command::ConfigWrite => 0x04,
             Command::ConfigRead => 0x44,
@@ -43,14 +73,43 @@ impl Command {
 
     pub fn from_byte(b: u8) -> Self {
         match b {
+            0x01 => Command::SetMatrix,
+            0x02 => Command::SetColors,
+            0x04 => Command::SetLed,
             0x05 => Command::ModelId,
             0x07 => Command::Hello,
+            0x09 => Command::SetRgbTable,
+            0x0a => Command::Event,
+            0x41 => Command::GetMatrix,
+            0x42 => Command::GetColors,
+            0x44 => Command::GetLed,
+            0x49 => Command::GetRgbTable,
+            0x4a => Command::GetStatus,
             0x88 => Command::Lighting,
             0x04 => Command::ConfigWrite,
             0x44 => Command::ConfigRead,
             0x0A => Command::Notification,
             b => Command::Other(b),
         }
+    }
+
+    /// The get partner of a set command: the set byte with bit 6 set.
+    pub fn get_partner(self) -> Option<Self> {
+        match self {
+            Command::SetMatrix => Some(Command::GetMatrix),
+            Command::SetColors => Some(Command::GetColors),
+            Command::SetLed => Some(Command::GetLed),
+            Command::SetRgbTable => Some(Command::GetRgbTable),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a get command whose set partner exists.
+    pub fn is_get(self) -> bool {
+        matches!(
+            self,
+            Command::GetMatrix | Command::GetColors | Command::GetLed | Command::GetRgbTable
+        )
     }
 }
 
