@@ -27,7 +27,8 @@ pub fn solid(c: Rgb) -> Packet {
     Packet::new(Command::Lighting, 1, 0, SOLID | 3, &[c.r, c.g, c.b])
 }
 
-/// Per-key colors. Each group is a color and the keys (HID usage IDs) that take it.
+/// Per-key colors. Each group is a color and the LED indexes that take
+/// it (not HID usage IDs; on the F99, U is index 44).
 ///
 /// The groups are serialized as `R G B count key..` and the stream is cut into
 /// 14-byte packets. A group with more than 255 keys is split.
