@@ -27,6 +27,15 @@ Layering: `aula-proto` depends on nothing in this repo. `aula-hid` depends on `a
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo fmt --all --check`
 
+## Checks
+
+- `scripts/check-local.sh` is the full local gate: `cargo fmt --all --check`, clippy with warnings denied, the test suite, `scripts/file-size.sh`, `scripts/folder-shape.sh` and `scripts/check-private.sh`, in that order, stopping at the first failure. `--fast` skips the tests; `--all` makes the hygiene scan cover the whole tree instead of only staged changes. CI runs `scripts/check-local.sh --all`.
+- `scripts/install-hooks.sh` installs the `pre-commit` hook (hygiene scan plus format check) and the `commit-msg` hook (`scripts/check-commit-msg.sh`) into this checkout's `.git/hooks`. Run it once per checkout.
+- `scripts/file-size.sh` enforces the 800/1,500 non-test line limits and the 1,000-line test-file limit below; `scripts/folder-shape.sh` enforces the `x.rs` beside two or more `x_*.rs` rule.
+- `scripts/check-private.sh` scans staged changes, or the whole tree with `--all`, for the private-data leaks listed under "This repo may become public" below, and fails on OEM-binary-looking staged files or files over 5 MB.
+- `scripts/check-commit-msg.sh <file>` validates a commit message against the format below.
+- Cargo aliases: `cargo lint` (clippy with warnings denied) and `cargo check-all` (the test suite). See `.cargo/config.toml`.
+
 ## Changes
 
 - Work on `master`. It is fast-forward-only: never force-push or rewrite it.

@@ -1,0 +1,49 @@
+name: ci
+
+# Per push and per pull request: install the system libraries the Rust
+# GUI/audio crates need, then run the same gate as local development
+# (scripts/check-local.sh --all). The planned `app` crate's Rune
+# dependency is heavy to build, so cargo is cached between runs.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libudev-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libvulkan1 \
+            libvulkan-dev \
+            libpipewire-0.3-dev \
+            libasound2-dev
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+          cache-on-failure: true
+      # --all makes the hygiene scan cover the whole tree; in CI nothing
+      # is staged, so the default staged-only scan would check nothing.
+      - name: Run checks
+        run: bash scripts/check-local.sh --all
