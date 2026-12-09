@@ -37,13 +37,6 @@ pub enum Command {
     GetStatus,
     /// Realtime LED color data.
     Lighting,
-    /// Write a configuration stream. The device echoes each packet back.
-    ConfigWrite,
-    /// Read a configuration stream. One empty query packet answers with
-    /// a multi-packet stream under the same command byte.
-    ConfigRead,
-    /// Unsolicited device-to-host status packet.
-    Notification,
     /// A command byte this crate does not name yet.
     Other(u8),
 }
@@ -64,9 +57,6 @@ impl Command {
             Command::GetRgbTable => 0x49,
             Command::GetStatus => 0x4a,
             Command::Lighting => 0x88,
-            Command::ConfigWrite => 0x04,
-            Command::ConfigRead => 0x44,
-            Command::Notification => 0x0A,
             Command::Other(b) => b,
         }
     }
@@ -86,9 +76,6 @@ impl Command {
             0x49 => Command::GetRgbTable,
             0x4a => Command::GetStatus,
             0x88 => Command::Lighting,
-            0x04 => Command::ConfigWrite,
-            0x44 => Command::ConfigRead,
-            0x0A => Command::Notification,
             b => Command::Other(b),
         }
     }

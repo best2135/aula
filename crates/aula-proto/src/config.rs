@@ -6,14 +6,14 @@ use crate::packet::Packet;
 /// stream. The answer is a multi-packet stream under the same
 /// command, 128 bytes in the captures, ending in `5a a5`.
 pub fn config_query() -> Packet {
-    Packet::new(Command::ConfigRead, 1, 0, 0, &[])
+    Packet::new(Command::GetLed, 1, 0, 0, &[])
 }
 
-/// Writes a byte stream back under [`Command::ConfigWrite`], cut into
+/// Writes a byte stream back under [`Command::SetLed`], cut into
 /// 14-byte packets like a [`crate::per_key`] message but with a zero
 /// sub-mode nibble. The device echoes each packet back unchanged.
 pub fn config_write(stream: &[u8]) -> Vec<Packet> {
-    stream_packets(Command::ConfigWrite, stream)
+    stream_packets(Command::SetLed, stream)
 }
 
 fn stream_packets(command: Command, stream: &[u8]) -> Vec<Packet> {
