@@ -6,6 +6,7 @@
 mod lighting;
 mod model;
 mod packet;
+mod stream;
 
 pub use lighting::Rgb;
 pub use lighting::per_key;
@@ -18,3 +19,7 @@ pub use packet::PAYLOAD_LEN;
 pub use packet::Packet;
 pub use packet::ParseError;
 pub use packet::REPORT_ID;
+pub use stream::Frame;
+pub use stream::Plan;
+pub use stream::PlanKind;
+pub use stream::Planner;
