@@ -82,9 +82,11 @@ fn normal_layer_matches_readback() {
     assert_eq!(km.get(6), Some(&KeyAction::Disabled));
     assert_eq!(km.get(75), Some(&KeyAction::keyboard(0x32)));
     assert_eq!(km.get(76), Some(&KeyAction::keyboard(0x64)));
+    // The knob/wheel position: a factory type-0x07 code with no OEM name.
+    assert_eq!(km.get(84), Some(&KeyAction::system(0x1d)));
     assert_eq!(
-        km.get(84),
-        Some(&KeyAction::Special([0x07, 0x00, 0x00, 0x1d]))
+        km.get(84).map(|a| a.display_name()),
+        Some("System function 0x1d".to_string())
     );
     assert_eq!(km.get(126), None);
 }
@@ -92,14 +94,17 @@ fn normal_layer_matches_readback() {
 #[test]
 fn fn_layer_matches_readback() {
     let km = Keymap::parse(&unhex(MATRIX1_HEX)).unwrap();
+    assert_eq!(km.get(0), Some(&KeyAction::system(0x04))); // Reset preset
+    assert_eq!(km.get(12), Some(&KeyAction::Media(0x0223))); // F1: browser home
+    // Fn+W switches the keyboard to Windows mode (system code 0x18).
+    assert_eq!(km.get(14), Some(&KeyAction::system(0x18)));
     assert_eq!(
-        km.get(0),
-        Some(&KeyAction::Special([0x07, 0x00, 0x00, 0x04]))
+        km.get(14).map(|a| a.display_name()),
+        Some("Windows mode".to_string())
     );
-    assert_eq!(km.get(12), Some(&KeyAction::Media(0x0223)));
     assert_eq!(
         km.get(36),
-        Some(&KeyAction::Special([0x08, 0x03, 0x02, 0x00]))
+        Some(&KeyAction::lighting(0x03, 0x02, 0x00)) // F5: brightness down
     );
     assert_eq!(km.get(54), Some(&KeyAction::Media(0x00cd)));
     assert_eq!(km.get(53), Some(&KeyAction::Fn));
@@ -133,6 +138,220 @@ fn key_action_encodings() {
     // Preset combo form (usage in byte 2) parses and re-encodes exactly.
     let alt_f4 = KeyAction::from_bytes([0, 0x04, 0x3d, 0]);
     assert_eq!(alt_f4.to_bytes(), [0, 0x04, 0x3d, 0]);
+}
+
+#[test]
+fn typed_entries_parse_and_round_trip() {
+    let cases: [([u8; 4], KeyAction); 18] = [
+        ([0, 0, 0, 0x29], KeyAction::keyboard(0x29)),
+        ([0, 0x02, 0, 0], KeyAction::modifier_only(0x02)),
+        (
+            [0, 0x04, 0x3d, 0],
+            KeyAction::Keyboard {
+                modifiers: 0x04,
+                first: 0x3d,
+                second: 0,
+            },
+        ),
+        (
+            [0x01, 0x01, 0x01, 0x00],
+            KeyAction::Mouse(MouseAction::LeftClick),
+        ),
+        (
+            [0x01, 0x08, 0x00, 0x00],
+            KeyAction::Mouse(MouseAction::ScrollUp),
+        ),
+        (
+            [0x01, 0x09, 0x00, 0x00],
+            KeyAction::Mouse(MouseAction::ScrollDown),
+        ),
+        // Unresolved mouse minor: typed as Raw, bytes preserved.
+        (
+            [0x01, 0x01, 0x03, 0x32],
+            KeyAction::Mouse(MouseAction::Raw([0x01, 0x01, 0x03, 0x32])),
+        ),
+        ([0x02, 0x00, 0x02, 0x21], KeyAction::Media(0x0221)),
+        (
+            [0x03, 0x02, 0x04, 0x07],
+            KeyAction::Macro {
+                mode: 2,
+                count: 4,
+                buffer_id_minus_one: 7,
+            },
+        ),
+        ([0x07, 0x00, 0x00, 0x18], KeyAction::System(0x18)),
+        ([0x07, 0x00, 0x00, 0x05], KeyAction::System(0x05)),
+        (
+            [0x08, 0x03, 0x01, 0x00],
+            KeyAction::Lighting {
+                group: 3,
+                sub: 1,
+                code: 0,
+            },
+        ),
+        (
+            [0x08, 0x02, 0x00, 0x00],
+            KeyAction::Lighting {
+                group: 2,
+                sub: 0,
+                code: 0,
+            },
+        ),
+        ([0x0d, 0x00, 0x00, 0x00], KeyAction::Fn),
+        ([0x0d, 0x01, 0x00, 0x00], KeyAction::Fn2),
+        // Bytes that fit no typed form stay verbatim.
+        (
+            [0x02, 0x01, 0x12, 0x34],
+            KeyAction::Unknown([0x02, 0x01, 0x12, 0x34]),
+        ),
+        (
+            [0x07, 0x01, 0x00, 0x01],
+            KeyAction::Unknown([0x07, 0x01, 0x00, 0x01]),
+        ),
+        (
+            [0x05, 0x00, 0x00, 0x07],
+            KeyAction::Unknown([0x05, 0x00, 0x00, 0x07]),
+        ),
+    ];
+    for (bytes, expected) in cases {
+        assert_eq!(KeyAction::from_bytes(bytes), expected, "{bytes:02x?}");
+        assert_eq!(expected.to_bytes(), bytes, "{bytes:02x?}");
+        assert_eq!(KeyAction::from_bytes(expected.to_bytes()), expected);
+    }
+    assert!(KeyAction::Fn2.is_fn());
+    assert!(!KeyAction::keyboard(0x29).is_fn());
+}
+
+#[test]
+fn display_names_cover_every_variant() {
+    assert_eq!(KeyAction::Disabled.display_name(), "Disabled");
+    assert_eq!(KeyAction::keyboard(0x29).display_name(), "Esc");
+    assert_eq!(KeyAction::keyboard(0x2c).display_name(), "Space");
+    assert_eq!(KeyAction::modifier_only(0x02).display_name(), "Shift");
+    assert_eq!(
+        KeyAction::keyboard_with_modifiers(0x01, 0x1d).display_name(),
+        "Ctrl+Z"
+    );
+    assert_eq!(
+        KeyAction::from_bytes([0, 0x04, 0x3d, 0]).display_name(),
+        "Close window (Alt+F4)"
+    );
+    assert_eq!(
+        KeyAction::Mouse(MouseAction::LeftClick).display_name(),
+        "Left click"
+    );
+    assert_eq!(
+        KeyAction::Mouse(MouseAction::ScrollDown).display_name(),
+        "Scroll down"
+    );
+    assert_eq!(
+        KeyAction::Mouse(MouseAction::Raw([1, 1, 3, 0x32])).display_name(),
+        "Mouse 01 01 03 32"
+    );
+    assert_eq!(KeyAction::Media(0x00cd).display_name(), "Play/Pause");
+    assert_eq!(KeyAction::Media(0x0999).display_name(), "Media usage 0x999");
+    assert_eq!(
+        KeyAction::macro_entry(2, 4, 7).display_name(),
+        "Macro 8 (mode 2, count 4)"
+    );
+    assert_eq!(KeyAction::System(0x01).display_name(), "Lock Win key");
+    assert_eq!(KeyAction::System(0x18).display_name(), "Windows mode");
+    assert_eq!(
+        KeyAction::System(0x1d).display_name(),
+        "System function 0x1d"
+    );
+    assert_eq!(
+        KeyAction::lighting(3, 1, 0).display_name(),
+        "LED brightness up"
+    );
+    assert_eq!(
+        KeyAction::lighting(2, 0, 0).display_name(),
+        "Lighting function group 2, sub 0, code 0"
+    );
+    assert_eq!(KeyAction::Fn.display_name(), "Fn");
+    assert_eq!(KeyAction::Fn2.display_name(), "Fn2");
+    assert_eq!(
+        KeyAction::Unknown([5, 0, 0, 7]).display_name(),
+        "Unknown 05 00 00 07"
+    );
+}
+
+#[test]
+fn assignable_actions_cover_the_oem_preset_table() {
+    use crate::{HID_USAGES, MODIFIERS};
+    let count = |category: ActionCategory| {
+        ASSIGNABLE_ACTIONS
+            .iter()
+            .filter(|a| a.category == category)
+            .count()
+    };
+    assert_eq!(
+        count(ActionCategory::Keyboard),
+        HID_USAGES.len() + MODIFIERS.len()
+    );
+    assert_eq!(count(ActionCategory::Mouse), 5);
+    assert_eq!(count(ActionCategory::Media), 14);
+    // 9 command combos plus Disable.
+    assert_eq!(count(ActionCategory::Command), 10);
+    assert_eq!(count(ActionCategory::System), 3);
+    // No duplicate actions, and every name is filled in.
+    let mut seen: Vec<[u8; 4]> = ASSIGNABLE_ACTIONS
+        .iter()
+        .map(|a| a.action.to_bytes())
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), ASSIGNABLE_ACTIONS.len());
+    assert!(ASSIGNABLE_ACTIONS.iter().all(|a| !a.name.is_empty()));
+    let has = |action: KeyAction| ASSIGNABLE_ACTIONS.iter().any(|a| a.action == action);
+    assert!(has(KeyAction::keyboard(0x29))); // Esc as a plain key
+    assert!(has(KeyAction::modifier_only(0x02))); // Shift alone
+    assert!(has(KeyAction::from_bytes([0, 0x04, 0x3d, 0]))); // Alt+F4 preset
+    assert!(has(KeyAction::Disabled));
+    assert!(has(KeyAction::Mouse(MouseAction::LeftClick)));
+    assert!(has(KeyAction::Media(0x0223))); // browser home is offered
+    assert!(has(KeyAction::System(0x01)));
+    // Converted by the OEM but not offered in its dialog: neither
+    // mouse scroll/double-click, unlisted media, Windows mode, nor
+    // any lighting function is assignable from the preset table.
+    assert!(!has(KeyAction::Mouse(MouseAction::ScrollUp)));
+    assert!(!has(KeyAction::Mouse(MouseAction::DoubleClick)));
+    assert!(!has(KeyAction::Media(0x0183)));
+    assert!(!has(KeyAction::Media(0x0221)));
+    assert!(!has(KeyAction::System(0x18)));
+    assert!(!has(KeyAction::lighting(3, 1, 0)));
+}
+
+#[test]
+fn set_packets_frame_the_whole_layer() {
+    use crate::Packet;
+    let bytes = unhex(MATRIX1_HEX);
+    let km = Keymap::parse(&bytes).unwrap();
+    let packets = km.set_packets(Layer::Fn);
+    assert_eq!(packets.len(), 36);
+    let mut reassembled = Vec::new();
+    for (i, packet) in packets.iter().enumerate() {
+        // Framing checksums hold for every packet.
+        assert_eq!(Packet::parse(packet.bytes()).unwrap(), *packet);
+        assert_eq!(packet.command(), Command::SetMatrix);
+        assert_eq!(packet.total(), 36);
+        assert_eq!(packet.index() as usize, i);
+        assert_eq!(packet.byte4() >> 4, Layer::Fn.sub());
+        let len = (packet.byte4() & 0x0f) as usize;
+        reassembled.extend_from_slice(&packet.payload()[..len]);
+    }
+    assert_eq!(reassembled, bytes);
+    // The normal layer uses sub-mode 0.
+    let normal = Keymap::parse(&unhex(MATRIX0_HEX)).unwrap();
+    assert_eq!(normal.set_packets(Layer::Normal)[0].byte4() >> 4, 0);
+    // The get request for a layer is one request packet, sub-mode set,
+    // no payload.
+    let req = Keymap::get_request(Layer::Fn);
+    assert_eq!(req.command(), Command::GetMatrix);
+    assert_eq!(req.total(), 1);
+    assert_eq!(req.index(), 0);
+    assert_eq!(req.byte4(), 0x10);
+    assert_eq!(Keymap::get_request(Layer::Normal).byte4(), 0x00);
 }
 
 #[test]

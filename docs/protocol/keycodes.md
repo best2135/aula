@@ -19,6 +19,8 @@ Encoding rules used by the source's editor (`third-party`):
 - Preset keyboard combos (command table below) put the first usage in byte 2 and 0 in byte 3, e.g. Alt+F4 is `00 04 3d 00`. Both forms occur on a real F75 (see below); decoders must accept usages in either byte.
 - Exact 4-byte matches are decoded before generic types: command presets, then mouse, then special. Type `0x00` is then read generically, then media by usage value.
 
+`aula-proto` models this as `KeyAction` (`crates/aula-proto/src/keymap.rs`): typed variants for keyboard (modifiers + both usage bytes), mouse button/scroll, media usage, macro (mode, count, buffer ID − 1), system code (type `0x07`), lighting (type `0x08` group/sub/code), Fn and Fn2, plus `Unknown([u8; 4])` for bytes that fit no typed form; parsing and re-encoding round-trips every entry. `Keymap::set_packets` frames a whole layer as the `0x01` sequence (36 packets over the 504-byte block; the OEM's 512-byte buffer and footer are in [oem/keymap.md](oem/keymap.md)). `ASSIGNABLE_ACTIONS` lists the actions the OEM dialog offers, with display names (`KeyAction::display_name`).
+
 A real F75's factory normal layer matches this encoding at every physical index (`confirmed`): plain keys are `00 00 00 usage`, modifiers alone are `00 mod 00 00`, and index 53 (Fn) is `0d 00 00 00` in both layers.
 ## Modifiers
 
