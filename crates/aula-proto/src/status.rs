@@ -33,6 +33,15 @@ impl Status {
     }
 }
 
+/// The `0x07` online query: the first command the OEM software sends
+/// after enumeration (capture). The request carries no payload. In the
+/// captures its reply byte is `0x01` when the `0x0a` link-up event had
+/// already arrived and `0x00` when it had not yet; what the byte means
+/// beyond that correlation is unknown. See `docs/protocol/wireless.md`.
+pub fn online_query() -> Packet {
+    Packet::new(Command::Online, 1, 0, 0, &[])
+}
+
 /// Whether the keyboard is awake, from a `0x07` online reply.
 /// The payload byte `1` means awake; anything else means asleep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +58,10 @@ impl Online {
         }
     }
 
+    /// Reads the reply to [`online_query`]. `None` if the packet is not
+    /// that reply (a reply carries one payload byte).
     pub fn from_packet(packet: &Packet) -> Option<Self> {
-        if packet.command() != Command::Hello {
+        if packet.command() != Command::Online || packet.byte4() != 1 {
             return None;
         }
         Some(Online::from_payload(&packet.payload()[..1]))

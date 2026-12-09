@@ -244,7 +244,7 @@ fn write_packets_chunk_fields() {
 fn realtime_packets_and_groups() {
     let packets = realtime_packets(REALTIME_SOLID, &[0xff, 0, 0]);
     assert_eq!(packets.len(), 1);
-    assert_eq!(packets[0].command(), Command::Lighting);
+    assert_eq!(packets[0].command(), Command::Realtime);
     assert_eq!(packets[0].byte4(), 0x23);
     assert_eq!(&packets[0].payload()[..3], &[0xff, 0, 0]);
 

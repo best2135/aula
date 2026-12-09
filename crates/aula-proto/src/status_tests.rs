@@ -10,6 +10,33 @@ fn unhex(s: &str) -> Vec<u8> {
 }
 
 #[test]
+fn online_query_matches_capture() {
+    // F99-handshake.pcapng frame 71; the same bytes in every capture.
+    assert_eq!(
+        online_query().bytes().as_slice(),
+        unhex("13 07 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1b").as_slice()
+    );
+    // The query itself is not a reply.
+    assert_eq!(Online::from_packet(&online_query()), None);
+}
+
+#[test]
+fn f99_online_reply_byte_matches_capture() {
+    // Reply when the link was already up (F99-handshake.pcapng frame 73).
+    let ready = unhex("13 07 01 00 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 1d");
+    assert_eq!(
+        Online::from_packet(&Packet::parse(&ready).unwrap()),
+        Some(Online::Awake)
+    );
+    // Reply when it was not (F99-red-sound-waves.pcapng frame 39).
+    let not_ready = unhex("13 07 01 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1c");
+    assert_eq!(
+        Online::from_packet(&Packet::parse(&not_ready).unwrap()),
+        Some(Online::Asleep)
+    );
+}
+
+#[test]
 fn online_reply_from_readback() {
     // 13 07 01 00 01 01 .. 1d, from a real F75.
     let p = Packet::parse(&unhex(
