@@ -1,103 +1,83 @@
-//! The first screen: sidebar, keyboard stage, and control panel.
+//! The studio window: rail, lit keyboard with its effect gallery, and the
+//! effect inspector.
 
-pub mod keyboard;
-pub mod panel;
-pub mod sidebar;
+mod board;
+mod gallery;
+mod inspector;
+mod rail;
+mod theme;
 
-use rune::tok::{Theme, type_};
-use rune::{Cx, El, col, el, row, text};
+use rune::{Cx, El, col, row, text};
 
-use crate::state::Studio;
+use crate::App;
 
-pub fn view(s: &Studio, _cx: &mut Cx<Studio>) -> El {
-    let t = rune::tok::theme(true);
-    let body = row()
-        .key("body")
-        .w_full()
-        .h_full()
-        .child(sidebar::sidebar(s, t))
-        .child(main_stage(s, t))
-        .child(panel::panel(s, t));
-
-    col()
-        .key("window")
-        .role("window")
-        .label("Aula")
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(body)
-}
-
-fn main_stage(s: &Studio, t: Theme) -> El {
-    let mut notes = row().key("notes").w_full().gap(12.0);
-    for (title, body) in [
-        (
-            "Rainbow wave",
-            "A hue wave sweeps the keycaps. Pick Solid color to stop it.",
-        ),
-        (
-            "Solid color",
-            "Every key takes the accent color chosen on the right.",
-        ),
-        (
-            "Not connected",
-            "Edits stay a preview until an F75 is plugged in.",
-        ),
-    ] {
-        notes = notes.child(
-            col()
-                .key(format!("note-{}", title.to_lowercase().replace(' ', "-")))
-                .grow(1.0)
-                .padding(12.0)
-                .gap(4.0)
-                .radius(12.0)
-                .fill(t.card)
-                .border(1.0, t.card_border)
-                .child(
-                    text(title)
-                        .key("note-title")
-                        .font(type_::LABEL)
-                        .color(t.text),
-                )
-                .child(
-                    text(body)
-                        .key("note-body")
-                        .w_full()
-                        .wrap()
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
-                ),
-        );
-    }
-
+fn stage(app: &App, cx: &mut Cx<App>) -> El {
+    let unit = cx
+        .layout_size("stage-area")
+        .map_or(board::DEFAULT_UNIT, board::fit_unit);
+    let link = app.studio.link;
     col()
         .key("main")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
-        .px(24.0)
-        .pt(20.0)
-        .pb(16.0)
-        .gap(16.0)
+        .px(32.0)
+        .pt(26.0)
+        .pb(26.0)
+        .gap(8.0)
+        .fill(theme::bg())
         .child(
-            col()
+            row()
                 .key("main-head")
-                .gap(2.0)
+                .w_full()
+                .justify_between()
+                .center_y()
                 .child(
-                    text("Lighting")
-                        .key("main-title")
-                        .font(type_::TITLE)
-                        .color(t.text),
+                    col()
+                        .key("titles")
+                        .gap(3.0)
+                        .child(
+                            text("Lighting")
+                                .key("title")
+                                .font(theme::DISPLAY)
+                                .color(theme::text()),
+                        )
+                        .child(
+                            text("Effects render here and stream to the keyboard live.")
+                                .key("subtitle")
+                                .font(theme::BODY)
+                                .color(theme::muted()),
+                        ),
                 )
                 .child(
-                    text("Preview the F75 backlight on a placeholder keyboard.")
-                        .key("main-sub")
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
+                    text(link.label().to_uppercase())
+                        .key("link-chip")
+                        .font(theme::OVERLINE)
+                        .color(theme::muted()),
                 ),
         )
-        .child(keyboard::keyboard(s, t))
-        .child(notes)
-        .child(el().key("main-spacer").grow(1.0))
+        .child(
+            row()
+                .key("stage-area")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .center()
+                .clip_soft(28.0)
+                .child(board::board(app, unit)),
+        )
+        .child(gallery::gallery(app))
+}
+
+pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    row()
+        .key("window")
+        .role("window")
+        .label("Aula")
+        .w_full()
+        .h_full()
+        .fill(theme::bg())
+        .child(rail::rail(app))
+        .child(stage(app, cx))
+        .child(inspector::inspector(app))
 }

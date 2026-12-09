@@ -1,61 +1,75 @@
+use aula_fx::{ParamValue, SPECS};
+
 use super::*;
 
+fn index_of(id: &str) -> usize {
+    SPECS.iter().position(|s| s.id == id).unwrap()
+}
+
 #[test]
-fn starts_on_lighting_with_no_device() {
+fn opens_on_lighting_with_a_preview() {
     let s = Studio::default();
     assert_eq!(s.section, Section::Lighting);
-    assert_eq!(s.connection, Connection::NotConnected);
-    assert_eq!(s.connection.label(), "Device: not connected");
-    assert_eq!(s.effect, Effect::RainbowWave);
+    assert_eq!(s.link, Link::Preview);
+    assert_eq!(s.colors.len(), F75_ANSI.keys.len());
 }
 
 #[test]
-fn disabled_sections_cannot_be_selected() {
+fn sections_that_are_not_built_cannot_be_opened() {
     let mut s = Studio::default();
     for section in [Section::Keys, Section::Macros, Section::Device] {
-        assert!(!s.step(Event::SelectSection(section)));
+        s.step(Event::SelectSection(section));
         assert_eq!(s.section, Section::Lighting);
     }
-    // Re-selecting the live section is a no-op too.
-    assert!(!s.step(Event::SelectSection(Section::Lighting)));
 }
 
 #[test]
-fn tick_advances_the_wave_clock_once() {
+fn choosing_an_effect_tells_the_engine_once() {
     let mut s = Studio::default();
-    assert!(s.step(Event::Tick(0.5)));
-    assert_eq!(s.phase, 0.5);
-    assert!(!s.step(Event::Tick(0.5)), "same instant: nothing changed");
+    let i = index_of("starlight");
+    let cmds = s.step(Event::SelectEffect(i));
+    assert!(matches!(cmds.as_slice(), [Cmd::Effect(e)] if e.id() == "starlight"));
+    assert!(s.step(Event::SelectEffect(i)).is_empty());
 }
 
 #[test]
-fn picking_a_color_syncs_the_hex_field() {
+fn picking_a_color_sets_the_bound_parameter() {
     let mut s = Studio::default();
-    let hsv = Hsv::from_hex("#ff8800").unwrap_or_else(|| Hsv::new(30.0, 1.0, 1.0));
-    assert!(s.step(Event::PickColor(hsv)));
-    assert_eq!(s.accent.hex(), "#ff8800");
-    assert_eq!(s.accent_hex.text, "#ff8800");
+    s.step(Event::SelectEffect(index_of("static")));
+    let name = s.color_param.expect("static has a color");
+    let cmds = s.step(Event::PickColor(rgb_to_hsv(Rgb::new(255, 0, 0))));
+    assert_eq!(
+        cmds,
+        vec![Cmd::Param(name, ParamValue::Color(Rgb::new(255, 0, 0)))]
+    );
 }
 
 #[test]
-fn effect_switching_is_a_noop_when_already_there() {
+fn the_local_preview_renders_static_color_on_every_key() {
     let mut s = Studio::default();
-    assert!(!s.step(Event::SetEffect(Effect::RainbowWave)));
-    assert!(s.step(Event::SetEffect(Effect::SolidColor)));
-    assert_eq!(s.effect, Effect::SolidColor);
+    s.step(Event::SelectEffect(index_of("static")));
+    s.step(Event::PickColor(rgb_to_hsv(Rgb::new(0, 0, 255))));
+    s.step(Event::Tick(0.5));
+    assert!(s.colors.iter().all(|c| c.b > 200 && c.r < 30));
 }
 
 #[test]
-fn pressing_a_key_selects_it() {
+fn engine_frames_replace_the_preview_only_when_whole() {
     let mut s = Studio::default();
-    assert!(s.step(Event::PressKey(2, 3)));
-    assert_eq!(s.selected_key, Some((2, 3)));
+    s.step(Event::EngineLink(Link::Live));
+    let n = s.colors.len();
+    s.step(Event::EngineFrame(vec![Rgb::new(9, 9, 9); n]));
+    assert!(s.colors.iter().all(|c| *c == Rgb::new(9, 9, 9)));
+    s.step(Event::EngineFrame(vec![Rgb::new(1, 1, 1); 3]));
+    assert!(s.colors.iter().all(|c| *c == Rgb::new(9, 9, 9)));
 }
 
 #[test]
-fn connected_label_names_the_model() {
-    let c = Connection::Connected {
-        model: "AULA F75".to_owned(),
-    };
-    assert_eq!(c.label(), "Device: AULA F75");
+fn brightness_is_clamped_and_forwarded() {
+    let mut s = Studio::default();
+    assert_eq!(s.step(Event::SetBrightness(2.0)), Vec::<Cmd>::new());
+    assert_eq!(
+        s.step(Event::SetBrightness(0.4)),
+        vec![Cmd::Brightness(0.4)]
+    );
 }

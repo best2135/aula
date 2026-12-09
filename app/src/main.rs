@@ -1,91 +1,85 @@
 //! Aula Studio: the Rune desktop app for the AULA F75.
-//!
-//! First screen only: a shell with a placeholder keyboard. No keyboard is
-//! contacted yet, so nothing here writes to a device.
 
 #![forbid(unsafe_code)]
 
+mod live;
 mod state;
 mod view;
 
-use rune::{AppSpec, Tx};
+use rune::{AppSpec, Tx, Waker};
 
+use live::Live;
 use state::{Event, Studio};
 
-fn poll(s: &mut Studio, t: f64, tx: &mut Tx) -> bool {
-    // The rainbow wave is clock-driven: report a change whenever the
-    // virtual/real clock has moved, so the stage keeps animating.
-    let changed = s.step(Event::Tick(t));
-    if changed {
-        tx.instant();
+/// The studio plus the engine that drives the keyboard. Snapshots and
+/// tests run without an engine and render the preview locally.
+#[derive(Default)]
+pub struct App {
+    pub studio: Studio,
+    live: Option<Live>,
+}
+
+impl App {
+    pub fn send(&mut self, event: Event) {
+        let cmds = self.studio.step(event);
+        if let Some(live) = &self.live {
+            live.apply(cmds);
+        }
     }
-    true
+}
+
+/// Headless renders (`--snap`, `--tree`) must not open the keyboard.
+fn headless() -> bool {
+    std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree"))
+}
+
+fn setup(app: &mut App, wake: Waker) {
+    if headless() {
+        return;
+    }
+    app.live = Some(Live::start(
+        app.studio.effect.clone(),
+        app.studio.brightness,
+        wake,
+    ));
+}
+
+fn poll(app: &mut App, t: f64, _tx: &mut Tx) -> bool {
+    let Some(live) = &app.live else {
+        app.send(Event::Tick(t as f32));
+        return true;
+    };
+    let link = live.link();
+    let frame = live.take_frame();
+    let link_changed = link != app.studio.link;
+    if link_changed {
+        app.send(Event::EngineLink(link));
+    }
+    match frame {
+        Some(colors) => {
+            app.send(Event::EngineFrame(colors));
+            true
+        }
+        None => link_changed,
+    }
+}
+
+fn select_effect(id: &str) -> impl Fn(&mut App) + use<> {
+    let index = aula_fx::SPECS.iter().position(|s| s.id == id).unwrap_or(0);
+    move |app: &mut App| app.send(Event::SelectEffect(index))
 }
 
 fn main() {
     rune::run(AppSpec {
+        setup: Some(setup),
         poll: Some(poll),
+        min_size: Some((1180.0, 720.0)),
         scenes: &[
             ("default", |_| {}),
-            ("solid", |s| {
-                s.step(Event::SetEffect(state::Effect::SolidColor));
-            }),
+            ("rainbow", |a| select_effect("rainbow_wave")(a)),
+            ("static", |a| select_effect("static")(a)),
+            ("starlight", |a| select_effect("starlight")(a)),
         ],
-        ..AppSpec::new("Aula", (1240.0, 640.0), Studio::default, view::view)
+        ..AppSpec::new("Aula", (1360.0, 820.0), App::default, view::view)
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use rune::{Env, Runtime};
-
-    use super::*;
-    use crate::state::Section;
-
-    #[test]
-    fn first_frame_shows_the_shell() {
-        let env = Env {
-            system_dark: true,
-            scale: 1.0,
-        };
-        let mut rt = Runtime::new(Studio::default(), view::view, (1240.0, 640.0), env);
-        rt.frame(0.0);
-        for key in [
-            "sidebar",
-            "nav-lighting",
-            "nav-keys",
-            "keyboard",
-            "device-status",
-            "effect-rainbow-wave",
-            "effect-solid-color",
-        ] {
-            assert!(rt.find(key).is_some(), "missing {key}");
-        }
-        assert_eq!(rt.state.section, Section::Lighting);
-    }
-
-    #[test]
-    fn the_clock_moves_the_wave_and_the_effect_button_switches_it() {
-        let env = Env {
-            system_dark: true,
-            scale: 1.0,
-        };
-        let mut rt = Runtime::new(Studio::default(), view::view, (1240.0, 640.0), env);
-        rt.frame(0.0);
-        assert!(rt.presented("key-0-0").is_some());
-
-        // `poll` is what the running app calls with the clock; drive the
-        // same transition here.
-        rt.update(|s, _| {
-            s.step(Event::Tick(1.25));
-        });
-        rt.frame(0.0);
-        assert_eq!(rt.state.phase, 1.25);
-
-        let (x, y) = rt.find("effect-solid-color").expect("solid effect button");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.0);
-        assert_eq!(rt.state.effect, state::Effect::SolidColor);
-    }
 }

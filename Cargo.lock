@@ -508,6 +508,9 @@ version = "0.0.1"
 name = "aula-studio"
 version = "0.0.1"
 dependencies = [
+ "aula-engine",
+ "aula-fx",
+ "aula-proto",
  "rune",
  "rune-kit",
 ]

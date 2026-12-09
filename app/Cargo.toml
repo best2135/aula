@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+aula-engine = { path = "../crates/aula-engine" }
+aula-fx = { path = "../crates/aula-fx" }
+aula-proto = { path = "../crates/aula-proto" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8", default-features = true }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8", default-features = false }
 

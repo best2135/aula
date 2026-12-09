@@ -44,17 +44,19 @@ cargo run -p aula-studio
 ```
 
 On Linux it needs the runtime libraries Rune loads at startup
-(`libxkbcommon`, `libwayland-client`; see Rune's Linux notes). The first
-screen is a shell: a placeholder 75% keyboard previews lighting effects,
-and nothing is sent to a keyboard yet.
+(`libxkbcommon`, `libwayland-client`; see Rune's Linux notes). The Lighting
+screen draws the F75 from its real layout, lit by the running effect. It
+streams the effect to the keyboard when the receiver is plugged in and
+previews it locally when it is not. Pick an effect from the gallery and
+tune it in the inspector on the right.
 
-![Aula Studio first screen: sidebar, placeholder keyboard with a rainbow wave, and a color panel](docs/images/studio-placeholder.png)
+![Aula Studio Lighting screen: the F75 lit by a rainbow wave, the effect gallery, and the effect inspector](docs/images/studio.png)
 
 Rune apps render headlessly too, which is how the screenshot above was
 made and checked:
 
 ```sh
-cargo run -p aula-studio -- --snap docs/images/studio-placeholder.png --at 1.2
-cargo run -p aula-studio -- --tree tree.json --at 1.2
-cargo run -p aula-studio -- --snap solid.png --scene solid
+cargo run -p aula-studio -- --snap docs/images/studio.png --at 2 --scene rainbow
+cargo run -p aula-studio -- --tree tree.json --at 2
+cargo run -p aula-studio -- --snap static.png --scene static
 ```
