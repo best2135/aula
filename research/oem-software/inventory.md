@@ -101,6 +101,17 @@ All addresses are VA with image base `0x400000`. Function names below are
 the log-string prefixes the binary itself prints; Ghidra names are
 `FUN_<addr>`.
 
+Corrections folded in from the later `docs/protocol/oem/` notes (which
+win over the first-pass readings below where they conflict): the
+`0x490xxx` functions are `CDevG5MS` (mouse) methods on 520-byte
+report-`0x09` feature reports, not F75 dongle accessors
+([oem/handshake.md](../../docs/protocol/oem/handshake.md),
+[oem/status-and-knob.md](../../docs/protocol/oem/status-and-knob.md));
+`FUN_0048c550` is the inlined wired Psd-read body, not a delegating
+wrapper; `[KEY]` is parsed by `FUN_00412390`, not `FUN_00412720`
+([oem/keymap.md](../../docs/protocol/oem/keymap.md)); and wired
+`0x0048b750` / cmd `0x83` is GetMatrix. Cmd `0x88` is resolved in §8.
+
 ### 4.1 Device data loading
 
 - `FUN_004107b0` — parses a `KB.ini` `[OPT]` header into the device
@@ -112,11 +123,14 @@ the log-string prefixes the binary itself prints; Ghidra names are
   `MaxAction`, `ShowPower`, `ShowDebounce`, `KnobIndex`, `WheelMode`, …
   UI-list/hardware-value pairs must have equal length or it warns
   (`SleepUI!=SleepHW`, `LightUI!=LightHW`).
-- `FUN_00412720` — parses `[KEY]` and `[FN1]`/`[FN2]` sections: one
-  0x10-byte record per key `K1..K81`:
+- `FUN_00412390` — parses `[KEY]` (up to 144 lines): one 0x10-byte
+  record per key `K1..K144`:
   `x1,y1,x2,y2, type, code, extra, led_index`. For `K81` (Wheel) type is
-  `0x09`, extra is `0x0700001d`. `FUN_004107b0`+`FUN_00412720` are the
-  two callers of `"%s\KB.ini"`.
+  `0x09`, extra is `0x0700001d`. (`decompiled` correction: `[KEY]` is
+  this function, not `FUN_00412720`.)
+- `FUN_00412720` — parses `[FN1]`/`[FN2]`/`[TAP]` only (sparse hex-token
+  overrides over the same record shape). `FUN_004107b0`+`FUN_00412390`+
+  `FUN_00412720` are the callers of `"%s\KB.ini"`.
 
 `Dev/kb/1/KB.ini` is the tri-mode F75; `Dev/kb/wired/KB.ini` is the same
 layout with `VID_Wireless=PID_Wireless=0`, `Psd=3,0,0,0,0,e1`,
@@ -150,10 +164,19 @@ them into a struct; see `FUN_00410a70`).
   the row (log `Psd unmatch: gVar.nPsd=…, nDevPsd=…`). It also flags
   (without opening) the dongle: usage page `0xFF02`, usage 2, in/out
   report lengths `0x14` (20), report `0x13` (`bFindWireless`), and the
-  consumer interface `0x000C` (`bFindMedida`).
-- `FUN_0048c550` — `GetPassword`: wired read of the 6-byte Psd,
-  cmd byte `0x82` (see §4.3 packet layout), `HidD_SetFeature` then
-  `HidD_GetFeature`, packet count 1, 6 payload bytes at offset 8.
+  consumer interface `0x000C`/1, length field 3 (`bFindMedida`).
+  Corrections (`decompiled`, [oem/handshake.md](../../docs/protocol/oem/handshake.md)):
+  there is an `Fw==0x1a` (26) wired branch (usage page `0xFF02`, usage 2,
+  length fields `0x208` and `8`); the Psd read is skipped entirely when
+  row `Psd[0]`, `Psd[4]` and `Psd[5]` are all zero; and the dongle flag
+  is logged but not acted on inside `FindHIDDevice` — the separate
+  dongle watcher thread opens the dongle.
+- `FUN_0048c550` — wired read of the 6-byte Psd, cmd byte `0x82` (see
+  §4.3 packet layout), `HidD_SetFeature` then `HidD_GetFeature`, packet
+  count 1, 6 payload bytes at offset 8. Correction: it is the inlined
+  `AccessData` read body with cmd `0x82` hard-coded, not a wrapper that
+  delegates, and `CDevG5KB` has no GetPassword vtable slot;
+  `FindHIDDevice` calls it directly with the just-opened handle.
 - `FUN_0040c530` (`OnNewDongle`) — wireless attach path. Looks the
   device up by VID/PID+Psd (`FUN_0046cb90`), then constructs the
   wireless object by type word: `0x3632` → `FUN_00486040` (`CDev3632`
@@ -193,16 +216,22 @@ each delegates to the wireless object when present):
 
 | VA | Cmd | Log name |
 |---|---|---|
-| `0x0048c550` | `0x82` | GetPassword (6-byte Psd) |
-| `0x0048b750` | `0x83` | (unnamed; delegates vtable+0x54) |
+| `0x0048c550` | `0x82` | Psd read body, cmd hard-coded (no vtable slot; §4.2 correction) |
+| `0x0048b750` | `0x83` | GetMatrix (sub = layer; delegates vtable+0x54) |
 | `0x0048bc00` | `0x84` | GetLED |
 | `0x0048b9b0` | `0x85` | GetMacro |
 | `0x0048be70` | `0x86` | GetGame |
 | `0x0048c080` | `0x88` | GetRealData (no wireless delegate seen) |
 | `0x0048c2b0` | `0x8a` | GetLedRgbTab |
 
-The matching write wrappers are expected to be the same cmd bytes via
-`FUN_0048b4d0` with `oper=1`; `CDevG5KB::ApplySetting` (`FUN_0048dbc0`)
+The matching write wrappers are the same cmd bytes via
+`FUN_0048b4d0` with `oper=1`. The wired method table (slots 19–32,
+`decompiled` in [oem/handshake.md](../../docs/protocol/oem/handshake.md)):
+SetMatrix `0x03`, SetMacro `0x05`, SetLED `0x04`, SetGame `0x06`,
+SetLedRgbTab `0x0a`, SetRealData `0x08` (realtime write), and
+ResetDevice `0x11` — **DANGER, never send**. Wired `0x88` (GetRealData
+above) is a *read*; dongle `0x88` is the realtime *write*. Do not merge
+them. `CDevG5KB::ApplySetting` (`FUN_0048dbc0`)
 is the caller that assembles LED/matrix/macro/config payloads (flags
 `&0x10`, `&0x20`, `&0x40` select sub-writes; it also loads/saves the
 onboard config blob with a `0x5a 0xa5` header check, and calls
@@ -217,7 +246,9 @@ Builders (both produce exactly the packet in `docs/protocol/wireless.md`):
   14-byte chunks, header `[0]=0x13 [1]=cmd [2]=count [3]=index
   [4]=(submode<<4)|chunk_len`, payload `[5..19)`, checksum byte 19 =
   sum of bytes 0..18 (computed in four accumulators). Skips the reply
-  wait for cmd `0x06` and negative cmds.
+  wait for cmd `0x06` and cmds with bit 7 set. Cmd `0x06` here is
+  ResetDevice (slot 32, 1 payload byte) — **DANGER, never send**
+  (`decompiled`, [oem/handshake.md](../../docs/protocol/oem/handshake.md)).
 - `SendCMD` = `FUN_004865d0` — single-packet-count read builder:
   sends one packet, then collects replies until count/index complete
   (`FUN_00485fa0` filters by cmd byte, rejects index-0x80/CRC-flagged
@@ -228,18 +259,28 @@ Builders (both produce exactly the packet in `docs/protocol/wireless.md`):
   `ReadFile(...,0x14,...)`; `FUN_00485fa0` = reply matcher;
   `FUN_00486d80` = checksum (sum bytes 0..18, four-way unrolled).
 
-Wireless-side accessors (520-byte feature-report shaped payloads with
-report `0x09`, checksum in byte 1, cmd in byte 2 — used when the
-*other* class of device is wired; for the F75 these are the cmd IDs the
-3632 side understands): generic `FUN_0048f540`, then
-`0x0048f870` cmd `0x41`, `0x0048fb80` cmd `0x43` (GetMacro),
+Correction — the `0x490xxx` functions are **not** wireless-side
+accessors for the dongle. They are `CDevG5MS` (mouse, type `0x8805`)
+methods on 520-byte report-`0x09` feature reports (byte 1 = checksum,
+byte 2 = cmd; the F75 classes have stubs in these slots). Cmd
+*numbering* is shared across classes; the framing is not. The list,
+kept for the mouse class only: generic `FUN_0048f540`, then
+`0x0048f870` cmd `0x41`, `0x0048fb80` cmd `0x43` (GetMacro — the F75
+dongle macro read is `FUN_00486980` → `FUN_004865d0`, same cmd byte
+`0x43` in the 20-byte frame; `decompiled`,
+[oem/macros.md](../../docs/protocol/oem/macros.md)),
 `0x0048fe60` cmd `0x44` (GetLED), `0x00490170` cmd `0x4a` (GetOnBoard),
 `0x004903e0` cmd `0x88` (GetRealData), `0x00490680` cmd `0x05`
 (GetPassword/identity — cf. model-ID `0x05` in `docs/protocol/wireless.md`),
-`0x004908c0` cmd `0x09` (GetPower), `0x00490b00` cmd `0x07` (GetOnline —
-cf. the unexplained first cmd `0x07` in the wireless doc). Reply
-matching there waits on an event and checks byte 2 (cmd) and a CRC
-accumulator at `this+0x293`, with 3 retries.
+`0x004908c0` cmd `0x09` (GetPower — slot 8 of `CDevG5MS` only; on the
+F75 dongle cmd `0x09` is the palette-table *set*, and there is no
+GetPower slot: status is slot 31, cmd `0x4a`),
+`0x00490b00` cmd `0x07` (GetOnline — cf. the first cmd `0x07` in the
+wireless doc). Reply matching there waits on an event and checks byte
+2 (cmd) and a CRC accumulator at `this+0x293`, with 3 retries. The
+F75-relevant dongle equivalents are the `CDev3632` methods
+(`FUN_00487070`, `FUN_004865d0`, `FUN_00486c10`, …) in the 20-byte
+frame above.
 
 ## 5. Wired-only variant (separate program, for completeness)
 
@@ -295,6 +336,12 @@ Target binary unless stated otherwise:
 (SHA-256 `169d8279…45e34e`, base `0x400000`). Deliverable per task: a
 `docs/protocol/` addition with evidence label `decompiled`, plus the
 exact byte layout. Addresses below were verified in this pass.
+
+Status: tasks 1, 3, 4, 5, 6 and 7 are done — see
+`docs/protocol/oem/{handshake,keymap,macros,settings,status-and-knob}.md`;
+where a start pointer below conflicts with those notes (the `0x490xxx`
+functions in tasks 1/4/6 are mouse-class, `[KEY]` in task 3 is
+`FUN_00412390`), the `oem/` notes and the §4 corrections above win.
 
 1. **Device detection and handshake.** Start: `FUN_0048b120`
    (`CDevG5KB::FindHIDDevice`), `FUN_0048c550` (cmd `0x82` Psd read),
@@ -364,6 +411,8 @@ exact byte layout. Addresses below were verified in this pass.
   the wired wrappers; the corresponding `CDev3632` methods
   (`GetLED`, `SetMatrix`, … log strings in §3) are the other ends of
   those slots. Reconciling the two vtable halves is part of sub-task 1/2.
-- `Cmd 0x88` appears on both transports with different framing
-  (wired: GetRealData read; wireless doc: LED colours from F99
-  captures). Sub-task 2 must state which framing each byte belongs to.
+- `Cmd 0x88` — resolved (`decompiled`,
+  [oem/handshake.md](../../docs/protocol/oem/handshake.md)): wired
+  `0x88` is a *read* request (GetRealData, `FUN_0048c080`); dongle
+  `0x88` is the realtime *write* (slot 14). Same byte, opposite
+  direction, different framing. Wired realtime write is cmd `0x08`.
