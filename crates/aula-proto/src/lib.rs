@@ -10,6 +10,7 @@ mod layout;
 mod lighting;
 mod model;
 mod packet;
+mod stream;
 pub mod wired;
 
 pub use layout::F75_ANSI;
@@ -28,6 +29,10 @@ pub use packet::PAYLOAD_LEN;
 pub use packet::Packet;
 pub use packet::ParseError;
 pub use packet::REPORT_ID;
+pub use stream::Frame;
+pub use stream::Plan;
+pub use stream::PlanKind;
+pub use stream::Planner;
 pub use wired::F75_LED_INDEX;
 pub use wired::LedIndex;
 pub use wired::WiredReport;
