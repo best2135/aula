@@ -14,7 +14,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 /// Default frame rate for `aula play`, matching `aula_engine::Config`.
 const DEFAULT_FPS: u32 = 30;
 /// Default inter-packet gap for `aula play`, matching `aula_engine::Config`.
-const DEFAULT_GAP_MS: u64 = 2;
+const DEFAULT_GAP_MS: u64 = 0;
 
 #[derive(Parser)]
 #[command(name = "aula", about = "Probe and light an AULA F75/F99 keyboard")]

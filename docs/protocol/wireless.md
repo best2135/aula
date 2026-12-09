@@ -86,6 +86,58 @@ vendor hidraw node found through sysfs (`aula-hid` discovery and the
   exact packet bytes for it, so there was nothing verified to send.
   A final `aula color ffffff` left the board commanded to white.
 
+## Throughput
+
+Evidence: `confirmed` on a real F75 over the 2.4G dongle, measured
+host-side with `aula play rainbow_wave` (alias `rainbow-wave`), 8 s per
+run. `rainbow_wave` recolors every key every frame, so the planner
+sends about 29 packets per frame throughout (deltas, with a keyframe
+every 2 s). "Achieved fps" is frames rendered in the 8 s; the loop
+drops missed intervals rather than bursting, so a shortfall means the
+packet pacing, not the renderer, is the bottleneck.
+
+| Target fps | Gap (ms) | Achieved fps | Packets/s sent | Avg packets/frame | Send errors |
+|---|---|---|---|---|---|
+| 15 | 0 | 15.0 | 434 | 28.9 | 0 |
+| 15 | 2 | 15.0 | 433 | 28.8 | 0 |
+| 15 | 5 | 6.9 | 196 | 28.5 | 0 |
+| 15 | 10 | 3.5 | 101 | 28.7 | 0 |
+| 30 | 0 | 29.9 | 863 | 28.9 | 0 |
+| 30 | 2 | 13.8 | 395 | 28.7 | 0 |
+| 30 | 5 | 6.3 | 180 | 28.8 | 0 |
+| 30 | 10 | 3.5 | 100 | 28.6 | 0 |
+| 60 | 0 | 59.8 | 1717 | 28.7 | 0 |
+| 60 | 2 | 15.9 | 455 | 28.7 | 0 |
+| 60 | 5 | 6.9 | 196 | 28.5 | 0 |
+| 60 | 10 | 3.5 | 98 | 28.1 | 0 |
+
+- The hidraw write never failed and never observably blocked: about
+  41,000 packets across the matrix and not one write error. With a
+  zero gap the loop sustained the full 60 fps target (about 1,717
+  packets/s), so the host write path is not the bottleneck at any
+  rate tried here.
+- A nonzero gap caps the rate at roughly `1000 / gap` packets/s
+  (about 455/s at 2 ms, 196/s at 5 ms, 100/s at 10 ms), which for a
+  ~29-packet frame means about 16, 7 and 3.5 fps respectively.
+- `aula play static` at 30 fps sent 4 packets in 8 s: the first frame
+  as one solid packet, then nothing but the planner's 2 s keyframe
+  resend (one solid packet each in seconds 1, 3, 5 and 7). Steady
+  effects cost essentially no bandwidth.
+- Caveat: `0x88` has no acknowledgement, so these numbers confirm
+  the host and dongle accept writes at these rates, not that every
+  packet reached the keyboard over RF or what the LEDs showed; the
+  LEDs were not observable from the host side during the runs.
+
+Defaults chosen from this table: 30 fps with a 0 ms gap (the
+`aula-engine` `Config` default and the `aula play` defaults). It is
+the only measured combination besides lower targets that holds its
+frame rate for a full-frame effect, it sustains about 863
+packets/s against a demonstrated ~1,717 packets/s with no errors —
+roughly 2x headroom — and a 2 ms gap would halve a `rainbow_wave`
+to about 14 fps. Raise the gap (`--gap-ms`) for a gentler stream;
+the planner's 2 s keyframe bounds the visible damage from any
+packet the RF link drops.
+
 ## Open questions
 
 - What `0x07` does, and whether the OEM software needs it before `0x88`.

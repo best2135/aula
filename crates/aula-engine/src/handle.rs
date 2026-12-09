@@ -116,7 +116,11 @@ impl Default for Config {
             effect: Effect::static_default(),
             brightness: 1.0,
             fps: 30,
-            gap: std::time::Duration::from_millis(2),
+            // Measured on the real dongle: a 2 ms gap caps a
+            // full-frame effect (~29 packets/frame) near 16 fps,
+            // while gap 0 sustained 60 fps with no write errors.
+            // See "Throughput" in docs/protocol/wireless.md.
+            gap: std::time::Duration::ZERO,
             connect: true,
             input: true,
             audio: true,

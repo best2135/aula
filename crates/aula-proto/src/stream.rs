@@ -1,10 +1,11 @@
 //! Pure planning of streamed lighting frames: [`Frame`] in, minimal
 //! packets out. No I/O and no clock reads; the caller supplies the time.
 //!
-//! Rate: the packet budget per frame at 30 fps is unknown until measured
-//! on the real dongle. This planner minimizes packets per frame, but it
-//! does not claim any frame rate is sustainable; the transport layer must
-//! measure how fast the link accepts packets before a budget is stated.
+//! Rate: measured on the real dongle — see "Throughput" in
+//! `docs/protocol/wireless.md`. A full-frame effect here costs about
+//! 29 packets per frame; the dongle accepted about 1,700 packets per
+//! second with no write errors, so 30 fps (about 870 packets per
+//! second) is sustainable with a zero inter-packet gap.
 
 use crate::lighting::Rgb;
 use crate::lighting::per_key;
