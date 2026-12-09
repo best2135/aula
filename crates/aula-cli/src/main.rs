@@ -6,7 +6,7 @@ use std::time::Duration;
 use aula_engine::{Config, EngineHandle, Stats};
 use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
-use aula_proto::{F75_ANSI, Model, Packet, Rgb, model_query, per_key, solid};
+use aula_proto::{F75_ANSI, Model, Packet, Rgb, Status, model_query, per_key, solid, status_query};
 use clap::{Parser, Subcommand};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -31,6 +31,9 @@ enum Command {
     List,
     /// Print the connected keyboard's model.
     Probe,
+    /// Print the connected keyboard's model, firmware version and
+    /// battery (reads only: `0x05` and `0x4a`).
+    Info,
     /// Set one solid color on every key: `aula color ff0000`.
     Color {
         /// Color as `RRGGBB`.
@@ -319,6 +322,37 @@ fn run_identify(delay_ms: u64) -> Result<(), RunError> {
     Ok(())
 }
 
+fn run_info() -> Result<(), RunError> {
+    let conn = open_first()?;
+    print_device(conn.info());
+    let reply = conn
+        .request(&model_query(), PROBE_TIMEOUT)
+        .map_err(RunError::from)?;
+    let model = match Model::from_reply(&reply) {
+        Some(Model::F75) => "F75".to_string(),
+        Some(Model::F99) => "F99".to_string(),
+        Some(Model::Unknown(id)) => format!("unknown model 0x{id:02x}"),
+        None => format!("unexpected reply: {reply:?}"),
+    };
+    println!("model: {model}");
+    match conn.info().firmware {
+        Some(firmware) => println!("firmware: {firmware}"),
+        None => println!("firmware: unknown"),
+    }
+    // Battery is best-effort: an asleep keyboard may not answer,
+    // which shows as unknown rather than failing the whole report.
+    let battery = match conn.request(&status_query(), PROBE_TIMEOUT) {
+        Ok(reply) => Status::from_packet(&reply).map(|status| status.battery_percent),
+        Err(Error::Timeout) => None,
+        Err(err) => return Err(RunError::from(err)),
+    };
+    match battery {
+        Some(percent) => println!("battery: {percent}%"),
+        None => println!("battery: unknown"),
+    }
+    Ok(())
+}
+
 fn run(command: Command) -> Result<(), RunError> {
     match command {
         Command::List => {
@@ -345,6 +379,7 @@ fn run(command: Command) -> Result<(), RunError> {
             }
             Ok(())
         }
+        Command::Info => run_info(),
         Command::Color { rgb } => {
             let color = parse::parse_rgb(&rgb).map_err(RunError::from)?;
             let conn = open_first()?;
