@@ -9,7 +9,7 @@ Linux configurator for the AULA F75 keyboard, in Rust. The UI is built on Rune (
 - `crates/aula-cli`: the `aula` command for probing and scripting the keyboard.
 - `crates/aula-input`: reads F75 key presses from its evdev nodes (matched by parent USB VID/PID in sysfs) and reports them as HID usage IDs. Read-only, never grabs the device, and never opens another keyboard's nodes.
 - `crates/aula-audio`: captures the default sink's monitor (through pipewire-pulse) and reports 16 smoothed frequency bands for lighting effects that react to output audio. Pure analysis (`Spectrum`) is separate from capture (`AudioSource`).
-- `app/` (planned): the Rune desktop app.
+- `app/` (`aula-studio`): the Rune desktop app. Views in `app/src/view/`, one explicit `step(state, event)` in `app/src/state.rs`. Render headlessly with `cargo run -p aula-studio -- --snap <png>` to check a change.
 - `docs/protocol/`: the protocol spec. One file per transport or feature. Each claim carries its evidence label: `confirmed` (seen on a real F75), `capture` (seen in a USB capture of the OEM software), `decompiled` (read from the OEM software) or `inferred`.
 - `research/`: notes behind decisions, reverse-engineering logs, tool scripts. Raw captures live in `research/captures/` with a README per capture saying what was clicked.
 - `tools/`: scripts that do or prove a step (capture decoders, packet diffing).

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "app",
     "crates/aula-audio",
     "crates/aula-cli",
     "crates/aula-fx",
@@ -20,3 +21,17 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+
+# Rune is pre-release: pin every dependency and patch to one `dev` rev.
+# Cargo does not inherit `[patch.crates-io]` from a dependency, so this
+# workspace root carries the full list Rune's README requires.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "f9b064715a13c95b2174e13f1f5188aa28f4fbb8" }
