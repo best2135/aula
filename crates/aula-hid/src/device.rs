@@ -1,0 +1,108 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::descriptor::usage_pages;
+use crate::error::Error;
+
+/// How the keyboard reaches the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// 2.4G dongle: USB `3554:fa09`, interface 1, usage page `0xFF02`.
+    Dongle,
+    /// Wired USB: `258a:010c`, interface 1, usage page `0xFF00`.
+    /// Discovery only; packet I/O is not implemented (see `Connection`).
+    Wired,
+}
+
+impl Transport {
+    fn ids(self) -> (u16, u16, u16) {
+        match self {
+            Transport::Dongle => (0x3554, 0xfa09, 0xff02),
+            Transport::Wired => (0x258a, 0x010c, 0xff00),
+        }
+    }
+}
+
+/// A hidraw node that looks like an AULA keyboard's vendor channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub path: PathBuf,
+    pub vid: u16,
+    pub pid: u16,
+    pub transport: Transport,
+}
+
+/// Finds every AULA keyboard hidraw node under `/sys/class/hidraw`.
+///
+/// A node matches when its `uevent` `HID_ID` carries a known VID/PID and
+/// its report descriptor declares the transport's vendor usage page.
+/// Results are sorted by hidraw node name so output is stable.
+pub fn discover() -> Result<Vec<DeviceInfo>, Error> {
+    discover_at(Path::new("/sys/class/hidraw"))
+}
+
+pub(crate) fn discover_at(root: &Path) -> Result<Vec<DeviceInfo>, Error> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(Error::from_io(err)),
+    };
+    let mut names: Vec<std::ffi::OsString> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .collect();
+    names.sort();
+
+    let mut devices = Vec::new();
+    for name in names {
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let device_dir = root.join(name).join("device");
+        let Ok(uevent) = fs::read_to_string(device_dir.join("uevent")) else {
+            continue;
+        };
+        let Some((vid, pid)) = parse_hid_id(&uevent) else {
+            continue;
+        };
+        let descriptor = fs::read(device_dir.join("report_descriptor")).unwrap_or_default();
+        let pages = usage_pages(&descriptor);
+        for transport in [Transport::Dongle, Transport::Wired] {
+            let (want_vid, want_pid, want_page) = transport.ids();
+            if vid == want_vid && pid == want_pid && pages.contains(&want_page) {
+                devices.push(DeviceInfo {
+                    path: PathBuf::from(format!("/dev/{name}")),
+                    vid,
+                    pid,
+                    transport,
+                });
+            }
+        }
+    }
+    Ok(devices)
+}
+
+/// The first discovered device, preferring the dongle over wired.
+pub fn find() -> Result<DeviceInfo, Error> {
+    let devices = discover()?;
+    devices
+        .iter()
+        .find(|d| d.transport == Transport::Dongle)
+        .or_else(|| devices.first())
+        .cloned()
+        .ok_or(Error::NotFound)
+}
+
+/// Parses `HID_ID=0003:VVVV:PPPP` (bus:VID:PID, hex) out of a uevent file.
+pub fn parse_hid_id(uevent: &str) -> Option<(u16, u16)> {
+    let line = uevent.lines().find(|l| l.starts_with("HID_ID="))?;
+    let mut parts = line["HID_ID=".len()..].split(':');
+    let _bus = parts.next()?;
+    let vid = u16::from_str_radix(parts.next()?, 16).ok()?;
+    let pid = u16::from_str_radix(parts.next()?, 16).ok()?;
+    Some((vid, pid))
+}
+
+#[cfg(test)]
+#[path = "device_tests.rs"]
+mod tests;
