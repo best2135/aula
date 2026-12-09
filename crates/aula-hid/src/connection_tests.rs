@@ -64,6 +64,7 @@ fn wired_open_is_unsupported() {
         vid: 0x258a,
         pid: 0x010c,
         transport: Transport::Wired,
+        firmware: None,
     };
     let err = Connection::open(&info).unwrap_err();
     assert!(

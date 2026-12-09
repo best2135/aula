@@ -59,6 +59,62 @@ fn discovery_matches_vendor_pages_only() {
 }
 
 #[test]
+fn firmware_version_parses_sysfs_and_formats_like_oem() {
+    // "3001" is the real dongle's sysfs bcdDevice. The OEM prints
+    // V%X.%X.%X on (v >> 8) & 0xff, (v >> 4) & 0xf, v & 0xf.
+    let fw = FirmwareVersion::from_sysfs_str("3001\n").unwrap();
+    assert_eq!(fw.raw(), 0x3001);
+    assert_eq!(fw.to_string(), "V30.0.1");
+    assert_eq!(
+        FirmwareVersion::from_bcd_device(0x0102).to_string(),
+        "V1.0.2"
+    );
+    assert_eq!(
+        FirmwareVersion::from_bcd_device(0x1234).to_string(),
+        "V12.3.4"
+    );
+    assert_eq!(FirmwareVersion::from_sysfs_str(""), None);
+    assert_eq!(FirmwareVersion::from_sysfs_str("nope\n"), None);
+    assert_eq!(FirmwareVersion::from_sysfs_str("12345\n"), None);
+}
+
+#[test]
+fn firmware_walks_up_to_the_matching_usb_device() {
+    // Layout like real sysfs: <usb>/bcdDevice+idVendor above
+    // <usb>/<interface>/<hid>/ (the hidraw node's device dir), with a
+    // hub ancestor above that carries a different vendor.
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("aula-hid-fw-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let usb = root.join("1-2");
+    let hid = usb.join("1-2:1.1").join("0003:3554:FA09.0006");
+    fs::create_dir_all(&hid).unwrap();
+    fs::write(usb.join("idVendor"), "3554\n").unwrap();
+    fs::write(usb.join("bcdDevice"), "3001\n").unwrap();
+    fs::write(root.join("idVendor"), "1d6b\n").unwrap();
+    fs::write(root.join("bcdDevice"), "0703\n").unwrap();
+    let fw = firmware_version(&hid, 0x3554).unwrap();
+    assert_eq!(fw.raw(), 0x3001);
+    assert_eq!(fw.to_string(), "V30.0.1");
+    // A different vendor does not match the dongle.
+    assert_eq!(firmware_version(&hid, 0x258a), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn discovery_carries_firmware_from_parent_usb_device() {
+    let dongle = [0x06, 0x02, 0xff, 0x09, 0x02, 0xa1, 0x01, 0xc0];
+    let root = fake_sysfs(&[("hidraw5", &uevent(0x3554, 0xfa09), &dongle[..])]);
+    // The hidraw node's parent dir stands in for the USB device.
+    fs::write(root.join("hidraw5").join("idVendor"), "3554\n").unwrap();
+    fs::write(root.join("hidraw5").join("bcdDevice"), "3001\n").unwrap();
+    let found = discover_at(&root).unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].firmware, FirmwareVersion::from_sysfs_str("3001"));
+}
+
+#[test]
 fn missing_sysfs_root_is_empty_not_error() {
     let missing = std::env::temp_dir().join(format!("aula-hid-nope-{}", std::process::id()));
     let _ = fs::remove_dir_all(&missing);

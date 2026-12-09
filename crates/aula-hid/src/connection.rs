@@ -119,6 +119,7 @@ impl Connection {
                 vid: 0x3554,
                 pid: 0xfa09,
                 transport: Transport::Dongle,
+                firmware: None,
             },
         }
     }
