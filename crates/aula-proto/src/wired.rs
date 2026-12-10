@@ -5,27 +5,185 @@ use crate::model::Model;
 pub const REPORT_ID: u8 = 0x06;
 /// Full report length, report ID included.
 pub const REPORT_LEN: usize = 520;
+/// Bytes before the payload: report ID, command, sub, zero, total, index,
+/// and the little-endian payload length.
+pub const WIRED_HEADER_LEN: usize = 8;
+/// Payload bytes one report can carry after the header.
+pub const WIRED_PAGE_LEN: usize = 512;
 /// Most LED triplets that fit after the 8-byte header.
-pub const MAX_DIRECT_LEDS: usize = (REPORT_LEN - 8) / 3;
+pub const MAX_DIRECT_LEDS: usize = (REPORT_LEN - WIRED_HEADER_LEN) / 3;
 
 const MODEL_BYTE: usize = 13;
-const PAYLOAD_START: usize = 8;
+const PAYLOAD_START: usize = WIRED_HEADER_LEN;
+
+/// Command byte (report byte 1) for a wired transfer. `Other` carries any
+/// byte without a named variant; some such bytes are documented commands
+/// that must never be sent, so they deliberately have no named variant here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WiredCommand {
+    /// Product signature read.
+    GetPsd,
+    /// Write the keymap matrix; sub selects the layer.
+    SetMatrix,
+    /// Read the keymap matrix; sub selects the layer.
+    GetMatrix,
+    /// Write the 128-byte LED settings block.
+    SetLed,
+    /// Read the 128-byte LED settings block.
+    GetLed,
+    /// Write macro data.
+    SetMacro,
+    /// Read macro data.
+    GetMacro,
+    /// Write per-key colors; sub is the caller argument.
+    SetGame,
+    /// Read per-key colors; sub is the caller argument.
+    GetGame,
+    /// Direct per-LED RGB stream (write).
+    SetRealData,
+    /// Read back the direct data (read).
+    GetRealData,
+    /// Write the RGB palette table.
+    SetRgbTable,
+    /// Read the RGB palette table.
+    GetRgbTable,
+    /// Write screen parameters.
+    SetScreenParam,
+    /// A command byte with no named variant here.
+    Other(u8),
+}
+
+impl WiredCommand {
+    pub const fn byte(self) -> u8 {
+        match self {
+            WiredCommand::GetPsd => 0x82,
+            WiredCommand::SetMatrix => 0x03,
+            WiredCommand::GetMatrix => 0x83,
+            WiredCommand::SetLed => 0x04,
+            WiredCommand::GetLed => 0x84,
+            WiredCommand::SetMacro => 0x05,
+            WiredCommand::GetMacro => 0x85,
+            WiredCommand::SetGame => 0x06,
+            WiredCommand::GetGame => 0x86,
+            WiredCommand::SetRealData => 0x08,
+            WiredCommand::GetRealData => 0x88,
+            WiredCommand::SetRgbTable => 0x0A,
+            WiredCommand::GetRgbTable => 0x8A,
+            WiredCommand::SetScreenParam => 0x0B,
+            WiredCommand::Other(b) => b,
+        }
+    }
+
+    pub const fn from_byte(byte: u8) -> Self {
+        match byte {
+            0x82 => WiredCommand::GetPsd,
+            0x03 => WiredCommand::SetMatrix,
+            0x83 => WiredCommand::GetMatrix,
+            0x04 => WiredCommand::SetLed,
+            0x84 => WiredCommand::GetLed,
+            0x05 => WiredCommand::SetMacro,
+            0x85 => WiredCommand::GetMacro,
+            0x06 => WiredCommand::SetGame,
+            0x86 => WiredCommand::GetGame,
+            0x08 => WiredCommand::SetRealData,
+            0x88 => WiredCommand::GetRealData,
+            0x0A => WiredCommand::SetRgbTable,
+            0x8A => WiredCommand::GetRgbTable,
+            0x0B => WiredCommand::SetScreenParam,
+            b => WiredCommand::Other(b),
+        }
+    }
+}
+
+/// Why a wired report or page sequence could not be parsed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WiredParseError {
+    /// Report length was not [`REPORT_LEN`] bytes.
+    Length(usize),
+    /// Byte 0 was not report ID [`REPORT_ID`].
+    ReportId(u8),
+    /// Header payload length exceeded [`WIRED_PAGE_LEN`].
+    PayloadLength(usize),
+    /// A page sequence had no pages.
+    EmptyPages,
+    /// Pages disagreed on the command byte.
+    CommandMismatch {
+        expected: WiredCommand,
+        found: WiredCommand,
+    },
+    /// Pages disagreed on the total page count.
+    TotalMismatch { expected: u8, found: u8 },
+    /// More pages were supplied than the total page count.
+    PageCountMismatch { expected: u8, found: usize },
+    /// A page index appeared twice.
+    DuplicatePage(u8),
+    /// A page index was at or past the total page count.
+    InvalidPageIndex { index: u8, total: u8 },
+    /// A page index in `0..total` was absent (a short sequence).
+    MissingPage(u8),
+}
 
 /// One 520-byte wired feature report.
 ///
-/// | byte  | meaning                                  |
-/// |-------|------------------------------------------|
-/// | 0     | report ID `0x06`                         |
-/// | 1     | command                                  |
-/// | 2..6  | address                                  |
-/// | 6..8  | payload length, little-endian            |
-/// | 8..   | payload                                  |
+/// | byte  | meaning                       |
+/// |-------|-------------------------------|
+/// | 0     | report ID `0x06`              |
+/// | 1     | command                       |
+/// | 2     | sub-command / param           |
+/// | 3     | `0`                           |
+/// | 4     | total pages                   |
+/// | 5     | page index                    |
+/// | 6..8  | payload length, little-endian |
+/// | 8..   | payload, zero-padded          |
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct WiredReport([u8; REPORT_LEN]);
 
 impl WiredReport {
+    /// Parses one report read from the device. Validates the exact length,
+    /// the report ID in byte 0, and that the payload length in bytes 6..8
+    /// does not exceed [`WIRED_PAGE_LEN`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, WiredParseError> {
+        let b: [u8; REPORT_LEN] = bytes
+            .try_into()
+            .map_err(|_| WiredParseError::Length(bytes.len()))?;
+        if b[0] != REPORT_ID {
+            return Err(WiredParseError::ReportId(b[0]));
+        }
+        let report = Self(b);
+        let payload_len = report.payload_len();
+        if payload_len > WIRED_PAGE_LEN {
+            return Err(WiredParseError::PayloadLength(payload_len));
+        }
+        Ok(report)
+    }
+
     pub fn bytes(&self) -> &[u8; REPORT_LEN] {
         &self.0
+    }
+
+    pub fn command(&self) -> WiredCommand {
+        WiredCommand::from_byte(self.0[1])
+    }
+
+    pub fn sub(&self) -> u8 {
+        self.0[2]
+    }
+
+    pub fn total(&self) -> u8 {
+        self.0[4]
+    }
+
+    pub fn index(&self) -> u8 {
+        self.0[5]
+    }
+
+    pub fn payload_len(&self) -> usize {
+        usize::from(u16::from_le_bytes([self.0[6], self.0[7]]))
+    }
+
+    pub fn payload(&self) -> &[u8] {
+        let end = PAYLOAD_START + self.payload_len().min(WIRED_PAGE_LEN);
+        &self.0[PAYLOAD_START..end]
     }
 }
 
@@ -41,17 +199,24 @@ impl std::fmt::Debug for WiredReport {
     }
 }
 
+/// Frames a read request: header
+/// `[0x06, cmd, sub, 0, 1, 0, len_lo, len_hi]` with a zero payload.
+/// `expected_len` is the reply size written, little-endian, to bytes 6..8.
+pub fn read_request(cmd: WiredCommand, sub: u8, expected_len: u16) -> WiredReport {
+    let mut b = [0u8; REPORT_LEN];
+    b[0] = REPORT_ID;
+    b[1] = cmd.byte();
+    b[2] = sub;
+    b[4] = 1;
+    b[6..8].copy_from_slice(&expected_len.to_le_bytes());
+    WiredReport(b)
+}
+
 /// The model ID request: send, then read the reply feature report.
 /// The model ID is at reply byte 13 (`0xCD` F75, `0xA4` F99). See
 /// `docs/protocol/wired.md`.
 pub fn detect_request() -> WiredReport {
-    let mut b = [0u8; REPORT_LEN];
-    b[0] = REPORT_ID;
-    b[1] = 0x82;
-    b[2] = 0x01;
-    b[4] = 0x01;
-    b[6] = 0x06;
-    WiredReport(b)
+    read_request(WiredCommand::GetPsd, 1, 6)
 }
 
 /// Reads the model from a reply to [`detect_request`]. `None` if the reply
@@ -78,10 +243,9 @@ pub fn direct_frame(colors: &[Rgb]) -> WiredReport {
     );
     let mut b = [0u8; REPORT_LEN];
     b[0] = REPORT_ID;
-    b[1] = 0x08;
+    b[1] = WiredCommand::SetRealData.byte();
     b[4] = 0x01;
-    b[6] = 0x7A;
-    b[7] = 0x01;
+    b[6..8].copy_from_slice(&378u16.to_le_bytes());
     for (i, c) in colors.iter().enumerate() {
         let at = PAYLOAD_START + i * 3;
         b[at] = c.r;
@@ -89,6 +253,104 @@ pub fn direct_frame(colors: &[Rgb]) -> WiredReport {
         b[at + 2] = c.b;
     }
     WiredReport(b)
+}
+
+fn encoded_page(cmd: WiredCommand, sub: u8, total: u8, index: u8, payload: &[u8]) -> WiredReport {
+    let mut b = [0u8; REPORT_LEN];
+    b[0] = REPORT_ID;
+    b[1] = cmd.byte();
+    b[2] = sub;
+    b[4] = total;
+    b[5] = index;
+    b[6..8].copy_from_slice(&(payload.len() as u16).to_le_bytes());
+    b[PAYLOAD_START..PAYLOAD_START + payload.len()].copy_from_slice(payload);
+    WiredReport(b)
+}
+
+/// Chunks `data` into [`WIRED_PAGE_LEN`]-byte pages, each framed with the
+/// same command and sub, the page count in byte 4 and the page index in
+/// byte 5. Empty `data` yields one page (`total` 1, `index` 0, length 0).
+///
+/// # Panics
+/// If `data` needs more pages than the one-byte total can hold
+/// ([`u8::MAX`]).
+pub fn encode_pages(cmd: WiredCommand, sub: u8, data: &[u8]) -> Vec<WiredReport> {
+    let total = if data.is_empty() {
+        1
+    } else {
+        data.len().div_ceil(WIRED_PAGE_LEN)
+    };
+    assert!(
+        total <= usize::from(u8::MAX),
+        "wired transfer holds at most {} pages",
+        u8::MAX
+    );
+    if data.is_empty() {
+        return vec![encoded_page(cmd, sub, 1, 0, &[])];
+    }
+    data.chunks(WIRED_PAGE_LEN)
+        .enumerate()
+        .map(|(index, chunk)| encoded_page(cmd, sub, total as u8, index as u8, chunk))
+        .collect()
+}
+
+/// Reassembles pages from [`encode_pages`] (or read from the device) into
+/// one payload. Pages may arrive in any order; they are placed by index.
+/// All pages must agree on command and total, and together they must cover
+/// indexes `0..total` exactly once. An over-long slice reports
+/// [`WiredParseError::PageCountMismatch`]; a short slice reports the first
+/// [`WiredParseError::MissingPage`].
+pub fn decode_pages(pages: &[WiredReport]) -> Result<Vec<u8>, WiredParseError> {
+    let Some(first) = pages.first() else {
+        return Err(WiredParseError::EmptyPages);
+    };
+    let command = first.command();
+    let total = first.total();
+    for page in pages {
+        if page.command() != command {
+            return Err(WiredParseError::CommandMismatch {
+                expected: command,
+                found: page.command(),
+            });
+        }
+        if page.total() != total {
+            return Err(WiredParseError::TotalMismatch {
+                expected: total,
+                found: page.total(),
+            });
+        }
+    }
+    if pages.len() > usize::from(total) {
+        return Err(WiredParseError::PageCountMismatch {
+            expected: total,
+            found: pages.len(),
+        });
+    }
+    let mut ordered: Vec<Option<&[u8]>> = vec![None; usize::from(total)];
+    for page in pages {
+        let index = usize::from(page.index());
+        if index >= usize::from(total) {
+            return Err(WiredParseError::InvalidPageIndex {
+                index: page.index(),
+                total,
+            });
+        }
+        if ordered[index].is_some() {
+            return Err(WiredParseError::DuplicatePage(page.index()));
+        }
+        ordered[index] = Some(page.payload());
+    }
+    for (index, slot) in ordered.iter().enumerate() {
+        if slot.is_none() {
+            return Err(WiredParseError::MissingPage(index as u8));
+        }
+    }
+    let capacity = ordered.iter().flatten().map(|payload| payload.len()).sum();
+    let mut data = Vec::with_capacity(capacity);
+    for payload in ordered.into_iter().flatten() {
+        data.extend_from_slice(payload);
+    }
+    Ok(data)
 }
 
 /// One key of the F75: its name, USB HID usage (page `0x07`), and LED slot
