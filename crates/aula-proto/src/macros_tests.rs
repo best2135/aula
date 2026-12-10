@@ -501,6 +501,34 @@ fn parse_errors() {
 }
 
 #[test]
+fn parse_empty_all_zero_store() {
+    // Confirmed empty F75 macro store: 4,096 zero bytes
+    // (`research/f75-wired-readback.md`).
+    assert_eq!(
+        parse_macro_buffer(&[0u8; MACRO_BUFFER_SIZE]).unwrap(),
+        Vec::<Macro>::new()
+    );
+    assert_eq!(parse_macro_buffer(&[0u8; 4]).unwrap(), Vec::<Macro>::new());
+    // Short all-zero input is truncated before the empty check.
+    assert_eq!(
+        parse_macro_buffer(&[0, 0]),
+        Err(MacroParseError::Truncated {
+            needed: 4,
+            found: 2
+        })
+    );
+    // Address 0 with a non-zero size is not the empty store.
+    assert_eq!(
+        parse_macro_buffer(&[0, 0, 1, 0]),
+        Err(MacroParseError::BadDirectory {
+            index: 0,
+            addr: 0,
+            size: 1
+        })
+    );
+}
+
+#[test]
 fn parse_accepts_unpaired_press_as_stored() {
     // §1.2 pairing is an app-side validator rule (InitByMacro);
     // the buffer layer keeps what the device holds. One bare
