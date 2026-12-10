@@ -195,3 +195,219 @@ fn lighting_mode_and_profile_serde_round_trip() {
     let back: Profile = serde_json::from_str(&json).unwrap();
     assert_eq!(back, profile);
 }
+
+#[test]
+fn f75_default_profile_has_factory_blocks() {
+    let profile = Profile::f75_default(ProfileId(3), "Factory");
+    assert_eq!(profile.id, ProfileId(3));
+    assert_eq!(profile.name, "Factory");
+    assert_eq!(profile.lighting_mode, LightingMode::default());
+    assert_eq!(profile.lighting_mode, LightingMode::Onboard);
+    assert!(profile.macro_bindings.is_empty());
+
+    assert_eq!(
+        profile.led_block().unwrap(),
+        aula_proto::f75_default_led_block()
+    );
+    assert_eq!(
+        profile.normal_layer().unwrap(),
+        aula_proto::f75_default_normal_layer()
+    );
+    assert_eq!(
+        profile.fn_layer().unwrap(),
+        aula_proto::f75_default_fn_layer()
+    );
+    assert_eq!(
+        profile.colors().unwrap(),
+        aula_proto::f75_default_color_table()
+    );
+    assert_eq!(
+        profile.palette().unwrap(),
+        aula_proto::f75_default_rgb_table()
+    );
+    // The factory blocks are not the blank profile's zeroed blocks.
+    let blank = Profile::blank(ProfileId(3), "Factory");
+    assert_ne!(profile.led_block_hex, blank.led_block_hex);
+    assert_ne!(profile.normal_layer_hex, blank.normal_layer_hex);
+    assert_ne!(profile.colors_hex, blank.colors_hex);
+}
+
+#[test]
+fn from_device_blocks_stores_the_given_blocks() {
+    let mut source = Profile::blank(ProfileId(1), "Source");
+    let mut normal = source.normal_layer().unwrap();
+    normal.entries[0] = aula_proto::KeyAction::keyboard(0x04);
+    normal.entries[9] = aula_proto::KeyAction::Fn;
+    source.set_normal_layer(&normal);
+    let mut fn_layer = source.fn_layer().unwrap();
+    fn_layer.entries[2] = aula_proto::KeyAction::Media(0x0cd);
+    source.set_fn_layer(&fn_layer);
+    let mut colors = source.colors().unwrap();
+    colors.colors[3] = aula_proto::Rgb::new(0xaa, 0xbb, 0xcc);
+    source.set_colors(&colors);
+    let mut palette = source.palette().unwrap();
+    palette.palettes[1][0] = aula_proto::Rgb::new(1, 2, 3);
+    source.set_palette(&palette);
+    let mut led = source.led_block().unwrap();
+    led.set_mode(aula_proto::Effect::Static);
+    source.set_led_block(&led);
+
+    let profile = Profile::from_device_blocks(
+        ProfileId(8),
+        "From blocks",
+        &led,
+        &normal,
+        &fn_layer,
+        &colors,
+        &palette,
+    );
+    assert_eq!(profile.id, ProfileId(8));
+    assert_eq!(profile.name, "From blocks");
+    assert_eq!(profile.lighting_mode, LightingMode::default());
+    assert!(profile.macro_bindings.is_empty());
+    assert_eq!(profile.led_block().unwrap(), led);
+    assert_eq!(profile.normal_layer().unwrap(), normal);
+    assert_eq!(profile.fn_layer().unwrap(), fn_layer);
+    assert_eq!(profile.colors().unwrap(), colors);
+    assert_eq!(profile.palette().unwrap(), palette);
+    assert_eq!(profile.led_block_hex, source.led_block_hex);
+    assert_eq!(profile.normal_layer_hex, source.normal_layer_hex);
+    assert_eq!(profile.fn_layer_hex, source.fn_layer_hex);
+    assert_eq!(profile.colors_hex, source.colors_hex);
+    assert_eq!(profile.palette_hex, source.palette_hex);
+}
+
+#[test]
+fn reset_key_restores_factory_action_and_clears_binding() {
+    let mut profile = Profile::f75_default(ProfileId(1), "Reset key");
+    let mut normal = profile.normal_layer().unwrap();
+    normal.entries[9] = aula_proto::KeyAction::Disabled;
+    profile.set_normal_layer(&normal);
+    let mut fn_layer = profile.fn_layer().unwrap();
+    fn_layer.entries[9] = aula_proto::KeyAction::keyboard(0x04);
+    profile.set_fn_layer(&fn_layer);
+    let on_normal = KeyMacroBinding {
+        layer: StoredLayer::Normal,
+        led_index: 9,
+        macro_id: MacroId(11),
+        repeat: StoredRepeat::Times(2),
+    };
+    let on_fn = KeyMacroBinding {
+        layer: StoredLayer::Fn,
+        led_index: 9,
+        macro_id: MacroId(12),
+        repeat: StoredRepeat::Times(1),
+    };
+    let elsewhere = KeyMacroBinding {
+        layer: StoredLayer::Normal,
+        led_index: 10,
+        macro_id: MacroId(11),
+        repeat: StoredRepeat::UntilReleased,
+    };
+    profile.macro_bindings = vec![on_normal, on_fn, elsewhere];
+
+    assert!(profile.reset_key(StoredLayer::Normal, 9).unwrap());
+    assert_eq!(
+        profile.normal_layer().unwrap().entries[9],
+        aula_proto::f75_default_action(aula_proto::Layer::Normal, 9).unwrap()
+    );
+    // The other layer and other bindings are untouched.
+    assert_eq!(
+        profile.fn_layer().unwrap().entries[9],
+        aula_proto::KeyAction::keyboard(0x04)
+    );
+    assert_eq!(profile.macro_bindings, vec![on_fn, elsewhere]);
+
+    // A key disabled by default resets to disabled.
+    let mut fn_layer = profile.fn_layer().unwrap();
+    fn_layer.entries[3] = aula_proto::KeyAction::keyboard(0x04);
+    profile.set_fn_layer(&fn_layer);
+    assert!(profile.reset_key(StoredLayer::Fn, 3).unwrap());
+    assert_eq!(
+        profile.fn_layer().unwrap().entries[3],
+        aula_proto::KeyAction::Disabled
+    );
+}
+
+#[test]
+fn reset_key_out_of_bounds_is_ok_false_and_unchanged() {
+    let mut profile = Profile::f75_default(ProfileId(1), "Out of bounds");
+    profile.macro_bindings.push(KeyMacroBinding {
+        layer: StoredLayer::Normal,
+        led_index: 9,
+        macro_id: MacroId(11),
+        repeat: StoredRepeat::Times(1),
+    });
+    let before = profile.clone();
+    assert!(
+        !profile
+            .reset_key(StoredLayer::Normal, aula_proto::MATRIX_ENTRIES)
+            .unwrap()
+    );
+    assert!(
+        !profile
+            .reset_key(StoredLayer::Fn, aula_proto::MATRIX_ENTRIES + 5)
+            .unwrap()
+    );
+    assert_eq!(profile, before);
+}
+
+#[test]
+fn reset_key_propagates_corrupt_layer_error() {
+    let mut profile = Profile::f75_default(ProfileId(1), "Corrupt");
+    profile.normal_layer_hex = "00".to_string();
+    assert!(matches!(
+        profile.reset_key(StoredLayer::Normal, 0),
+        Err(aula_proto::KeymapError::Length(1))
+    ));
+}
+
+#[test]
+fn reset_layer_restores_factory_layer_and_clears_its_bindings() {
+    let mut profile = Profile::f75_default(ProfileId(1), "Reset layer");
+    let mut normal = profile.normal_layer().unwrap();
+    normal.entries[0] = aula_proto::KeyAction::Disabled;
+    normal.entries[1] = aula_proto::KeyAction::Disabled;
+    profile.set_normal_layer(&normal);
+    let mut fn_layer = profile.fn_layer().unwrap();
+    fn_layer.entries[0] = aula_proto::KeyAction::Disabled;
+    profile.set_fn_layer(&fn_layer);
+    let on_normal = KeyMacroBinding {
+        layer: StoredLayer::Normal,
+        led_index: 0,
+        macro_id: MacroId(11),
+        repeat: StoredRepeat::Times(1),
+    };
+    let on_normal_2 = KeyMacroBinding {
+        layer: StoredLayer::Normal,
+        led_index: 1,
+        macro_id: MacroId(12),
+        repeat: StoredRepeat::Times(2),
+    };
+    let on_fn = KeyMacroBinding {
+        layer: StoredLayer::Fn,
+        led_index: 0,
+        macro_id: MacroId(11),
+        repeat: StoredRepeat::UntilReleased,
+    };
+    profile.macro_bindings = vec![on_normal, on_fn, on_normal_2];
+
+    profile.reset_layer(StoredLayer::Normal);
+    assert_eq!(
+        profile.normal_layer().unwrap(),
+        aula_proto::f75_default_normal_layer()
+    );
+    // The Fn layer keeps its edits and its binding.
+    assert_eq!(
+        profile.fn_layer().unwrap().entries[0],
+        aula_proto::KeyAction::Disabled
+    );
+    assert_eq!(profile.macro_bindings, vec![on_fn]);
+
+    profile.reset_layer(StoredLayer::Fn);
+    assert_eq!(
+        profile.fn_layer().unwrap(),
+        aula_proto::f75_default_fn_layer()
+    );
+    assert!(profile.macro_bindings.is_empty());
+}

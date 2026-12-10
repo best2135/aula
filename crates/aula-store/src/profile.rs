@@ -230,6 +230,88 @@ impl Profile {
         profile
     }
 
+    /// A profile built from typed device blocks, stored as hex
+    /// blobs. Lighting starts at the default (onboard) and no keys
+    /// are bound to macros.
+    pub fn from_device_blocks(
+        id: ProfileId,
+        name: impl Into<String>,
+        led: &LedBlock,
+        normal: &Keymap,
+        fn_layer: &Keymap,
+        colors: &ColorTable,
+        palette: &RgbTable,
+    ) -> Self {
+        let mut profile = Profile {
+            id,
+            name: name.into(),
+            lighting_mode: LightingMode::default(),
+            led_block_hex: String::new(),
+            normal_layer_hex: String::new(),
+            fn_layer_hex: String::new(),
+            colors_hex: String::new(),
+            palette_hex: String::new(),
+            macro_bindings: Vec::new(),
+        };
+        profile.set_led_block(led);
+        profile.set_normal_layer(normal);
+        profile.set_fn_layer(fn_layer);
+        profile.set_colors(colors);
+        profile.set_palette(palette);
+        profile
+    }
+
+    /// A profile seeded with the confirmed F75 factory defaults:
+    /// the readback LED block, both keymap layers, per-key colors
+    /// and the RGB palette table.
+    pub fn f75_default(id: ProfileId, name: impl Into<String>) -> Self {
+        Profile::from_device_blocks(
+            id,
+            name,
+            &aula_proto::f75_default_led_block(),
+            &aula_proto::f75_default_normal_layer(),
+            &aula_proto::f75_default_fn_layer(),
+            &aula_proto::f75_default_color_table(),
+            &aula_proto::f75_default_rgb_table(),
+        )
+    }
+
+    /// Resets one key to its F75 factory action and removes any
+    /// macro binding on it. Returns `Ok(false)` when `led_index`
+    /// is outside the matrix, leaving the profile unchanged.
+    pub fn reset_key(&mut self, layer: StoredLayer, led_index: usize) -> Result<bool, KeymapError> {
+        let Some(action) = aula_proto::f75_default_action(layer.to_proto(), led_index) else {
+            return Ok(false);
+        };
+        match layer {
+            StoredLayer::Normal => {
+                let mut keymap = self.normal_layer()?;
+                keymap.entries[led_index] = action;
+                self.set_normal_layer(&keymap);
+            }
+            StoredLayer::Fn => {
+                let mut keymap = self.fn_layer()?;
+                keymap.entries[led_index] = action;
+                self.set_fn_layer(&keymap);
+            }
+        }
+        self.macro_bindings.retain(|binding| {
+            !(binding.layer == layer && usize::from(binding.led_index) == led_index)
+        });
+        Ok(true)
+    }
+
+    /// Resets one layer to its F75 factory keymap and removes
+    /// every macro binding on that layer.
+    pub fn reset_layer(&mut self, layer: StoredLayer) {
+        let keymap = aula_proto::f75_default_keymap(layer.to_proto());
+        match layer {
+            StoredLayer::Normal => self.set_normal_layer(&keymap),
+            StoredLayer::Fn => self.set_fn_layer(&keymap),
+        }
+        self.macro_bindings.retain(|binding| binding.layer != layer);
+    }
+
     pub fn led_block(&self) -> Result<LedBlock, LedError> {
         match decode_hex(&self.led_block_hex) {
             Some(bytes) => LedBlock::parse(&bytes),
