@@ -582,7 +582,9 @@ fn decode_record(index: usize, record: &[u8]) -> Result<Macro, MacroParseError> 
 /// contiguous from there, as the builder writes them. Bytes past
 /// the last record are ignored: the app's stack copy is zero-filled
 /// past the used length (§2) and a read-back may return the full
-/// [`MACRO_BUFFER_SIZE`] (§6).
+/// [`MACRO_BUFFER_SIZE`] (§6). An all-zero buffer of at least 4
+/// bytes parses as an empty `Vec`: that is the confirmed empty F75
+/// macro store, 4,096 zero bytes in `research/f75-wired-readback.md`.
 ///
 /// Loop settings are not in the record (§1.3), so every parsed
 /// macro carries [`Repeat::default`]; overlay the binding's repeat
@@ -596,6 +598,9 @@ pub fn parse_macro_buffer(bytes: &[u8]) -> Result<Vec<Macro>, MacroParseError> {
             needed: 4,
             found: bytes.len(),
         });
+    }
+    if bytes.iter().all(|&b| b == 0) {
+        return Ok(Vec::new());
     }
     let first_addr = u16::from_le_bytes([bytes[0], bytes[1]]);
     if first_addr == 0 || !first_addr.is_multiple_of(4) {
