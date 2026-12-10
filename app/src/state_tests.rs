@@ -73,3 +73,31 @@ fn brightness_is_clamped_and_forwarded() {
         vec![Cmd::Brightness(0.4)]
     );
 }
+
+#[test]
+fn a_macro_binds_to_the_clicked_key_and_unbinds_when_deleted() {
+    use crate::macros::MacrosEvent;
+    use aula_proto::{KeyAction, KeyId, Layer};
+    let at = |id| F75_ANSI.keys.iter().position(|k| k.id == id).unwrap();
+    let mut s = Studio::default();
+    s.step(Event::SelectTab(Tab::Macros));
+    s.step(Event::Macros(MacrosEvent::New));
+    s.step(Event::Macros(MacrosEvent::New));
+    s.step(Event::Macros(MacrosEvent::ChooseKey(true)));
+    s.step(Event::SelectKey(at(KeyId::F5)));
+    assert_eq!(s.keys.macro_keys(1), vec![(Layer::Normal, at(KeyId::F5))]);
+    assert_eq!(s.selected_key, None);
+
+    // Choosing again moves the binding instead of adding a second key.
+    s.step(Event::Macros(MacrosEvent::ChooseKey(true)));
+    s.step(Event::SelectKey(at(KeyId::F6)));
+    assert_eq!(s.keys.macro_keys(1), vec![(Layer::Normal, at(KeyId::F6))]);
+
+    // Deleting macro 1 of 2 shifts macro 2's binding down to index 0.
+    s.step(Event::Macros(MacrosEvent::Select(0)));
+    s.step(Event::Macros(MacrosEvent::Delete));
+    assert_eq!(s.keys.macro_keys(0), vec![(Layer::Normal, at(KeyId::F6))]);
+    s.step(Event::Macros(MacrosEvent::Delete));
+    let f6 = F75_ANSI.keys[at(KeyId::F6)].led;
+    assert_eq!(s.keys.action(Layer::Normal, f6), KeyAction::keyboard(0x3f));
+}

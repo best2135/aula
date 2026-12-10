@@ -10,6 +10,7 @@ use rune::{Color, El, Shadow, el, oklch, oklcha, text};
 use super::theme;
 use crate::App;
 use crate::state::{Event, Tab};
+use aula_proto::{KeyAction, Layer};
 
 /// Space between neighbouring caps, split around each key.
 const INSET: f32 = 2.5;
@@ -61,19 +62,53 @@ fn intensity(c: Rgb) -> f32 {
     f32::from(c.r.max(c.g).max(c.b)) / 255.0
 }
 
+/// What a changed key shows on its cap: macros as M1, M2, so a long
+/// macro name never spills off the key.
+fn cap_legend(app: &App, action: KeyAction) -> String {
+    match action {
+        KeyAction::Macro {
+            buffer_id_minus_one,
+            ..
+        } => format!("M{}", u16::from(buffer_id_minus_one) + 1),
+        other => app.studio.action_label(other),
+    }
+}
+
 fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
-    let editing = app.studio.tab == Tab::Keys;
-    let selected = editing && app.studio.selected_key == Some(index);
+    let studio = &app.studio;
+    let keys = &studio.keys;
+    // Keys shows every remap; Macros shows the keys that run macros and
+    // rings the ones running the selected macro.
+    let (editing, marked, selected) = match studio.tab {
+        Tab::Keys => (
+            true,
+            keys.is_remapped(keys.layer, key.led),
+            studio.selected_key == Some(index),
+        ),
+        Tab::Macros => {
+            let action = keys.action(Layer::Normal, key.led);
+            let bound = matches!(action, KeyAction::Macro { .. });
+            let ours = studio.macros.selected.is_some_and(|m| {
+                matches!(action, KeyAction::Macro { buffer_id_minus_one, .. }
+                    if usize::from(buffer_id_minus_one) == m)
+            });
+            (true, bound, ours)
+        }
+        _ => (false, false, false),
+    };
     let w = key.w * u - INSET * 2.0;
     let h = key.h * u - INSET * 2.0;
     let light = theme::led(color);
-    // Editing keys, the lighting steps back so selection and changes read.
+    // While editing, the lighting steps back so selection and changes read.
     let on = intensity(color) * if editing { 0.25 } else { 1.0 };
-    let keys = &app.studio.keys;
-    let remapped = editing && keys.is_remapped(keys.layer, key.led);
-    let (label, legend) = if remapped {
+    let layer = if studio.tab == Tab::Keys {
+        keys.layer
+    } else {
+        Layer::Normal
+    };
+    let (label, legend) = if marked {
         (
-            keys.action(keys.layer, key.led).display_name(),
+            cap_legend(app, keys.action(layer, key.led)),
             theme::accent_soft(),
         )
     } else {
@@ -115,6 +150,8 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
         .child(
             text(label.clone())
                 .key("legend")
+                .max_w(w - 8.0)
+                .truncate()
                 .font(legend_style(&label, u))
                 .color(legend)
                 .a11y_hidden(),

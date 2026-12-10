@@ -142,7 +142,11 @@ fn selected(app: &App, index: usize) -> El {
                 .font(theme::HEADING)
                 .color(theme::dim()),
         )
-        .child(cap("to", keys.action(layer, led).display_name(), changed))
+        .child(cap(
+            "to",
+            app.studio.action_label(keys.action(layer, led)),
+            changed,
+        ))
         .child(el().key("swap-gap").grow(1.0));
     if changed {
         swap = swap.child(ui::button("reset", "Reset", move |app: &mut App| {
@@ -192,7 +196,7 @@ fn changes(app: &App) -> Option<El> {
                                 .color(theme::dim()),
                         )
                         .child(
-                            text(keys.action(layer, led).display_name())
+                            text(app.studio.action_label(keys.action(layer, led)))
                                 .key("to")
                                 .font(theme::LABEL)
                                 .color(theme::accent_soft()),

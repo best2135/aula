@@ -4,6 +4,7 @@
 
 mod keys;
 mod live;
+mod macros;
 mod state;
 mod view;
 
@@ -83,6 +84,34 @@ fn keys_remapped(app: &mut App) {
     app.send(Event::Keys(KeysEvent::Assign(KeyAction::keyboard(0x13))));
 }
 
+/// The Macros tab with one recorded macro bound to F5.
+fn macros_recorded(app: &mut App) {
+    use aula_proto::{F75_ANSI, KeyAction, KeyId};
+    use macros::MacrosEvent;
+    let f5 = F75_ANSI
+        .keys
+        .iter()
+        .position(|k| k.id == KeyId::F5)
+        .unwrap_or(0);
+    app.send(Event::SelectTab(state::Tab::Macros));
+    app.send(Event::Macros(MacrosEvent::New));
+    app.studio.macros.name = rune::TextEdit::new("Reopen tab");
+    app.send(Event::Macros(MacrosEvent::Renamed));
+    app.send(Event::Macros(MacrosEvent::Record(true)));
+    for (tap, at_ms) in [
+        (KeyAction::keyboard_with_modifiers(0x03, 0x17), 0),
+        (KeyAction::keyboard_with_modifiers(0x01, 0x0f), 420),
+        (KeyAction::keyboard(0x28), 610),
+    ] {
+        app.send(Event::Macros(MacrosEvent::Pressed { tap, at_ms }));
+    }
+    app.send(Event::Macros(MacrosEvent::Record(false)));
+    app.send(Event::Macros(MacrosEvent::ChooseKey(true)));
+    app.send(Event::SelectKey(f5));
+    app.send(Event::Macros(MacrosEvent::New));
+    app.send(Event::Macros(MacrosEvent::Select(0)));
+}
+
 fn main() {
     rune::run(AppSpec {
         setup: Some(setup),
@@ -97,6 +126,8 @@ fn main() {
             ("starlight", |a| select_effect("starlight")(a)),
             ("keys", |a| a.send(Event::SelectTab(state::Tab::Keys))),
             ("keys-remapped", keys_remapped),
+            ("macros", |a| a.send(Event::SelectTab(state::Tab::Macros))),
+            ("macros-recorded", macros_recorded),
         ],
         ..AppSpec::new("Aula Studio", (1440.0, 900.0), App::default, view::view)
     });

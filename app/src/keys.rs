@@ -5,7 +5,9 @@
 //! copy starts from the F75 factory keymap, so "remapped" means
 //! "different from the factory default".
 
-use aula_proto::{ActionCategory, F75_ANSI, KeyAction, Keymap, Layer, f75_default_keymap};
+use aula_proto::{ActionCategory, F75_ANSI, KeyAction, Keymap, Layer, Repeat, f75_default_keymap};
+
+use crate::macros::KeymapFix;
 use rune::{Key, KeyEvent, TextEdit};
 
 #[cfg(test)]
@@ -97,6 +99,76 @@ impl Keys {
                     .map(move |(i, _)| (layer, i))
             })
             .collect()
+    }
+
+    /// Points `led` on `layer` at macro `index`, as the keyboard stores
+    /// a macro binding.
+    pub fn bind_macro(&mut self, layer: Layer, led: u8, index: usize, repeat: Repeat) {
+        let (mode, count) = repeat.hardware_mode_count();
+        let action = KeyAction::Macro {
+            mode,
+            count,
+            buffer_id_minus_one: index as u8,
+        };
+        self.maps[slot(layer)].set(usize::from(led), action);
+    }
+
+    /// The keys that run macro `index`, as `(layer, layout index)`.
+    pub fn macro_keys(&self, index: usize) -> Vec<(Layer, usize)> {
+        [Layer::Normal, Layer::Fn]
+            .into_iter()
+            .flat_map(|layer| {
+                F75_ANSI
+                    .keys
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, k)| {
+                        matches!(self.action(layer, k.led),
+                            KeyAction::Macro { buffer_id_minus_one, .. }
+                                if usize::from(buffer_id_minus_one) == index)
+                    })
+                    .map(move |(i, _)| (layer, i))
+            })
+            .collect()
+    }
+
+    /// Keeps macro bindings pointing at the right macro after the
+    /// macro list changes.
+    pub fn fix_macros(&mut self, fix: KeymapFix) {
+        for layer in [Layer::Normal, Layer::Fn] {
+            for key in F75_ANSI.keys {
+                let KeyAction::Macro {
+                    buffer_id_minus_one: id,
+                    ..
+                } = self.action(layer, key.led)
+                else {
+                    continue;
+                };
+                let id = usize::from(id);
+                match fix {
+                    KeymapFix::Removed(gone) if id == gone => {
+                        let factory = self.factory(layer, key.led);
+                        self.maps[slot(layer)].set(usize::from(key.led), factory);
+                    }
+                    KeymapFix::Removed(gone) if id > gone => {
+                        let KeyAction::Macro { mode, count, .. } = self.action(layer, key.led)
+                        else {
+                            continue;
+                        };
+                        let action = KeyAction::Macro {
+                            mode,
+                            count,
+                            buffer_id_minus_one: (id - 1) as u8,
+                        };
+                        self.maps[slot(layer)].set(usize::from(key.led), action);
+                    }
+                    KeymapFix::Repeat(target, repeat) if id == target => {
+                        self.bind_macro(layer, key.led, id, repeat);
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Applies one event. `selected` is the layout index of the key the

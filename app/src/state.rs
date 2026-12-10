@@ -5,11 +5,12 @@
 //! so nothing here touches a thread or a device.
 
 use aula_fx::{Effect, EffectSpec, ParamKind, ParamValue, SPECS};
-use aula_proto::{F75_ANSI, Rgb};
+use aula_proto::{F75_ANSI, KeyAction, Layer, Rgb};
 use rune::TextEdit;
 use rune_kit::Hsv;
 
 use crate::keys::{Keys, KeysEvent};
+use crate::macros::{Macros, MacrosEvent, Mode};
 
 #[cfg(test)]
 #[path = "state_tests.rs"]
@@ -85,6 +86,7 @@ pub enum Event {
     EngineLink(Link),
     SelectKey(usize),
     Keys(KeysEvent),
+    Macros(MacrosEvent),
 }
 
 pub struct Studio {
@@ -103,6 +105,7 @@ pub struct Studio {
     pub colors: Vec<Rgb>,
     pub selected_key: Option<usize>,
     pub keys: Keys,
+    pub macros: Macros,
     /// Renders the preview when no engine frames arrive.
     local: aula_fx::Engine,
     local_keys: Vec<aula_fx::KeyPos>,
@@ -139,6 +142,7 @@ impl Default for Studio {
             colors: vec![Rgb::default(); F75_ANSI.keys.len()],
             selected_key: None,
             keys: Keys::default(),
+            macros: Macros::default(),
             local: aula_fx::Engine::new(effect),
             local_keys,
         };
@@ -187,6 +191,39 @@ impl Studio {
         }
     }
 
+    /// While choosing a key for a macro, a board click binds it on the
+    /// base layer, replacing any key that ran this macro before.
+    fn bind_selected_macro(&mut self, key: usize) {
+        let (Mode::Choosing, Some(m)) = (self.macros.mode, self.macros.selected) else {
+            return;
+        };
+        let Some(repeat) = self.macros.current().map(|r| r.repeat) else {
+            return;
+        };
+        for (layer, old) in self.keys.macro_keys(m) {
+            let led = F75_ANSI.keys[old].led;
+            self.keys.step(KeysEvent::Revert(layer, led), None);
+        }
+        self.keys
+            .bind_macro(Layer::Normal, F75_ANSI.keys[key].led, m, repeat);
+        self.macros.mode = Mode::Idle;
+    }
+
+    /// A keymap entry as the UI names it: macros by their own name.
+    pub fn action_label(&self, action: KeyAction) -> String {
+        match action {
+            KeyAction::Macro {
+                buffer_id_minus_one,
+                ..
+            } => self
+                .macros
+                .list
+                .get(usize::from(buffer_id_minus_one))
+                .map_or_else(|| action.display_name(), |m| m.name.clone()),
+            other => other.display_name(),
+        }
+    }
+
     /// Applies one event and returns the commands for the engine.
     pub fn step(&mut self, event: Event) -> Vec<Cmd> {
         let mut cmds = Vec::new();
@@ -199,6 +236,7 @@ impl Studio {
             Event::SelectTab(tab) => {
                 self.tab = tab;
                 self.keys.listening = false;
+                self.macros.mode = Mode::Idle;
             }
             Event::SelectEffect(index) => {
                 if index < SPECS.len() && index != self.effect_index {
@@ -233,10 +271,18 @@ impl Studio {
             }
             Event::EngineLink(link) => self.link = link,
             Event::SelectKey(i) => {
-                self.selected_key = (self.selected_key != Some(i)).then_some(i);
-                self.keys.listening = false;
+                if self.tab == Tab::Macros {
+                    self.bind_selected_macro(i);
+                } else {
+                    self.selected_key = (self.selected_key != Some(i)).then_some(i);
+                    self.keys.listening = false;
+                }
             }
             Event::Keys(e) => self.keys.step(e, self.selected_key),
+            Event::Macros(e) => {
+                let fix = self.macros.step(e);
+                self.keys.fix_macros(fix);
+            }
         }
         cmds
     }

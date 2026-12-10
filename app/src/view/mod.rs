@@ -1,10 +1,14 @@
 //! The studio window: a top bar with the tabs, the lit board on the
 //! stage, and the current tab's panel on the right.
 
+use std::sync::OnceLock;
+use std::time::Instant;
+
 mod board;
 mod header;
 mod keys;
 mod lighting;
+mod macros;
 mod theme;
 mod ui;
 
@@ -12,6 +16,7 @@ use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 
 use crate::App;
 use crate::keys::{KeysEvent, action_for_press};
+use crate::macros::{MacrosEvent, Mode};
 use crate::state::{Event, Tab};
 
 /// The side panel's width.
@@ -39,6 +44,7 @@ fn panel(app: &App) -> El {
     let content = match app.studio.tab {
         Tab::Lighting => lighting::panel(app),
         Tab::Keys => keys::panel(app),
+        Tab::Macros => macros::panel(app),
         tab => not_yet(tab),
     };
     col()
@@ -60,19 +66,38 @@ fn panel(app: &App) -> El {
         )
 }
 
-/// While the Keys panel listens, the next key pressed anywhere is the
-/// one assigned, before any focused control sees it.
+/// Milliseconds on a monotonic clock, for the waits between recorded
+/// presses.
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// While Keys listens or Macros records, key presses go there before
+/// any focused control sees them. Esc ends either.
 fn listen(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !app.studio.keys.listening || tx.key_repeat() {
-        return app.studio.keys.listening;
+    let studio = &app.studio;
+    let recording = matches!(studio.macros.mode, Mode::Recording { .. });
+    if !studio.keys.listening && !recording {
+        return false;
     }
-    match ev.key {
-        Key::Escape => app.send(Event::Keys(KeysEvent::Listen(false))),
-        _ => {
-            if let Some(action) = action_for_press(ev) {
-                app.send(Event::Keys(KeysEvent::Assign(action)));
-            }
-        }
+    if tx.key_repeat() {
+        return true;
+    }
+    let pressed = action_for_press(ev);
+    let event = match (ev.key == Key::Escape, recording) {
+        (true, false) => Some(Event::Keys(KeysEvent::Listen(false))),
+        (true, true) => Some(Event::Macros(MacrosEvent::Record(false))),
+        (false, false) => pressed.map(|a| Event::Keys(KeysEvent::Assign(a))),
+        (false, true) => pressed.map(|tap| {
+            Event::Macros(MacrosEvent::Pressed {
+                tap,
+                at_ms: now_ms(),
+            })
+        }),
+    };
+    if let Some(e) = event {
+        app.send(e);
     }
     true
 }
