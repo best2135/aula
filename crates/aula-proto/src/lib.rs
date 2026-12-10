@@ -6,6 +6,7 @@
 //! The wired `258a:010c` board carries 520-byte feature reports `0x06`.
 //! See `docs/protocol/wired.md` and the [`wired`] module.
 
+mod defaults;
 mod keycodes;
 mod keymap;
 mod layout;
@@ -19,6 +20,14 @@ mod stream;
 mod transfer;
 pub mod wired;
 
+pub use defaults::f75_default_action;
+pub use defaults::f75_default_color_table;
+pub use defaults::f75_default_fn_layer;
+pub use defaults::f75_default_keymap;
+pub use defaults::f75_default_led_block;
+pub use defaults::f75_default_normal_layer;
+pub use defaults::f75_default_rgb_table;
+pub use defaults::f75_gaoshou_keys;
 pub use keycodes::COMMAND_PRESETS;
 pub use keycodes::FN_TYPE;
 pub use keycodes::HID_USAGES;
