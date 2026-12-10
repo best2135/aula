@@ -1,5 +1,5 @@
+use aula_proto::{ColorTable, Keymap, Layer, RgbTable, key_for_led};
 use aula_proto::{F75_ANSI, KeyId, PACKET_LEN, Packet, REPORT_ID, Rgb};
-use aula_proto::{Keymap, Layer, key_for_led};
 
 /// Command bytes documented in `docs/protocol/wireless.md`. `aula raw`
 /// refuses anything else.
@@ -163,6 +163,46 @@ pub fn format_keymap(keymap: &Keymap) -> Vec<String> {
                 key_name_for_led(idx),
                 action.display_name()
             )
+        })
+        .collect()
+}
+
+/// Formats one color as `#rrggbb` (lowercase).
+pub fn hex_color(color: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+/// Validates a per-key color table group: `0..=15` only.
+pub fn validate_color_group(group: u8) -> Result<u8, String> {
+    if group <= 15 {
+        Ok(group)
+    } else {
+        Err(format!("color group {group} out of range 0..=15"))
+    }
+}
+
+/// Formats a per-key color table as `<index> <key name> #<rrggbb>`
+/// lines, in LED order. Black entries are skipped unless `all`.
+pub fn format_colors(table: &ColorTable, all: bool) -> Vec<String> {
+    table
+        .colors
+        .iter()
+        .enumerate()
+        .filter(|(_, color)| all || color.r != 0 || color.g != 0 || color.b != 0)
+        .map(|(idx, color)| format!("{idx} {} {}", key_name_for_led(idx), hex_color(*color)))
+        .collect()
+}
+
+/// Formats the RGB palette table as one `<palette>: #rrggbb ...`
+/// line per palette, in palette order.
+pub fn format_palette(table: &RgbTable) -> Vec<String> {
+    table
+        .palettes
+        .iter()
+        .enumerate()
+        .map(|(idx, palette)| {
+            let colors: Vec<String> = palette.iter().map(|color| hex_color(*color)).collect();
+            format!("{idx}: {}", colors.join(" "))
         })
         .collect()
 }

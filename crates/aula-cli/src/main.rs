@@ -1,17 +1,19 @@
 mod parse;
+mod profiles;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use aula_engine::{Config, EngineHandle, Stats};
 use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
-use aula_proto::Command as ProtoCommand;
 use aula_proto::Effect as FirmwareEffect;
 use aula_proto::{
-    F75_ANSI, Keymap, LedBlock, Model, Packet, ReadEffect, ReadEvent, ReadState, Rgb, SleepTimer,
-    Status, model_query, per_key, read_step, solid, status_query,
+    ColorTable, F75_ANSI, Keymap, Layer, LedBlock, Model, Packet, Rgb, RgbTable, SleepTimer,
+    Status, model_query, per_key, solid, status_query,
 };
+use aula_store::{Profile, ProfileBundle, ProfileId, SCHEMA_VERSION};
 use clap::{Parser, Subcommand};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -99,6 +101,38 @@ enum Command {
     Effects,
     /// Print the keyboard's LED settings block (read-only: GET 0x44).
     Settings,
+    /// Print one per-key color table group (read-only: sends only
+    /// the get-colors request). Black entries are hidden unless
+    /// `--all` is given.
+    Colors {
+        /// Color table group, `0..=15`.
+        #[arg(long = "group", default_value_t = 0)]
+        group: u8,
+        /// Print black entries too.
+        #[arg(long = "all")]
+        all: bool,
+    },
+    /// Print the RGB palette table (read-only: sends only the
+    /// get-RGB-table request).
+    Palette,
+    /// Dump the keyboard's device blocks as a profile bundle JSON
+    /// (read-only: sends only get requests).
+    Dump {
+        /// Name for the dumped profile.
+        #[arg(long = "name")]
+        name: Option<String>,
+        /// Write to this file instead of stdout.
+        #[arg(long = "out")]
+        out: Option<PathBuf>,
+    },
+    /// Manage locally stored profiles.
+    Profile {
+        /// Store directory (defaults to the aula data directory).
+        #[arg(long = "dir")]
+        dir: Option<PathBuf>,
+        #[command(subcommand)]
+        command: profiles::ProfileCommand,
+    },
 }
 
 /// The outcome of a command that talks to the keyboard.
@@ -387,117 +421,113 @@ fn format_settings(block: &LedBlock) -> String {
     out
 }
 
-/// Reads the LED settings block with GET 0x44 and prints its named
-/// fields. Read-only: this never sends the 0x04 SET command.
+/// Reads the LED settings block (GET 0x44) via `aula-hid` and
+/// prints its named fields. Read-only: this never sends the 0x04
+/// SET command.
 fn run_settings() -> Result<(), RunError> {
     let conn = open_first()?;
     print_device(conn.info());
-    let (mut state, mut effects) = read_step(
-        ReadState::Idle,
-        ReadEvent::Start {
-            command: ProtoCommand::GetLed,
-            sub: 0,
-        },
-    );
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        for effect in std::mem::take(&mut effects) {
-            match effect {
-                ReadEffect::Send(packet) => conn.send(&packet).map_err(RunError::from)?,
-            }
-        }
-        match state {
-            ReadState::Done(bytes) => {
-                let block = LedBlock::parse(&bytes)
-                    .map_err(|err| format!("invalid LED settings block: {err:?}"))?;
-                print!("{}", format_settings(&block));
-                return Ok(());
-            }
-            ReadState::Failed(err) => {
-                return Err(format!("reading LED settings failed: {err:?}").into());
-            }
-            ReadState::Idle | ReadState::Awaiting { .. } => {}
-        }
-        let remaining = deadline
-            .checked_duration_since(std::time::Instant::now())
-            .ok_or_else(|| "timed out reading LED settings".to_string())?;
-        let wait = remaining.min(Duration::from_secs(1));
-        let event = match conn.recv(wait) {
-            Ok(packet) => ReadEvent::Reply(packet),
-            Err(Error::Timeout) => ReadEvent::Timeout,
-            Err(err) => return Err(RunError::from(err)),
-        };
-        (state, effects) = read_step(state, event);
-    }
-}
-
-/// Per-packet reply wait for one multi-packet read attempt, in
-/// milliseconds (as the source reads; `docs/protocol/wireless.md`).
-const READ_PACKET_TIMEOUT: Duration = Duration::from_millis(1000);
-/// Overall bound on one read, so stray packets cannot spin forever.
-const READ_OVERALL_TIMEOUT: Duration = Duration::from_secs(15);
-
-fn send_packets(effects: Vec<ReadEffect>) -> Vec<Packet> {
-    let mut packets = Vec::with_capacity(effects.len());
-    for effect in effects {
-        let ReadEffect::Send(packet) = effect;
-        packets.push(packet);
-    }
-    packets
-}
-
-/// Reads one multi-packet block by driving `aula_proto::read_step`:
-/// sends the step's request packet(s), feeds each reply (or a timeout)
-/// back in, and returns the reassembled payload. Read-only: the only
-/// packet ever sent here is the get request the step asks for.
-fn read_block(conn: &Connection, command: ProtoCommand, sub: u8) -> Result<Vec<u8>, RunError> {
-    let (mut state, effects) = read_step(ReadState::Idle, ReadEvent::Start { command, sub });
-    let mut queued: Vec<Packet> = send_packets(effects);
-    let deadline = std::time::Instant::now() + READ_OVERALL_TIMEOUT;
-    loop {
-        for packet in queued.drain(..) {
-            conn.send(&packet).map_err(RunError::from)?;
-        }
-        match state {
-            ReadState::Done(bytes) => return Ok(bytes),
-            ReadState::Failed(err) => {
-                return Err(
-                    format!("read of command 0x{:02x} failed: {err:?}", command.byte()).into(),
-                );
-            }
-            ReadState::Awaiting { .. } => {}
-            ReadState::Idle => {
-                return Err("read did not start".to_string().into());
-            }
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(format!(
-                "timed out reading command 0x{:02x} sub-mode {sub}",
-                command.byte()
-            )
-            .into());
-        }
-        let event = match conn.recv(READ_PACKET_TIMEOUT) {
-            Ok(packet) => ReadEvent::Reply(packet),
-            Err(Error::Timeout) => ReadEvent::Timeout,
-            Err(err) => return Err(RunError::from(err)),
-        };
-        let (next, effects) = read_step(state, event);
-        state = next;
-        queued = send_packets(effects);
-    }
+    let block = conn.read_led_block().map_err(RunError::from)?;
+    print!("{}", format_settings(&block));
+    Ok(())
 }
 
 fn run_keymap(layer_name: &str) -> Result<(), RunError> {
     let layer = parse::parse_layer(layer_name).map_err(RunError::from)?;
     let conn = open_first()?;
     print_device(conn.info());
-    let bytes = read_block(&conn, ProtoCommand::GetMatrix, layer.sub())?;
-    let keymap =
-        Keymap::parse(&bytes).map_err(|err| format!("invalid keymap layer bytes: {err:?}"))?;
+    let keymap = conn.read_keymap(layer).map_err(RunError::from)?;
     println!("layer {layer_name} ({} entries)", keymap.entries.len());
     for line in parse::format_keymap(&keymap) {
         println!("{line}");
+    }
+    Ok(())
+}
+
+/// Prints one per-key color table group (read-only: only the
+/// get-colors request is sent).
+fn run_colors(group: u8, all: bool) -> Result<(), RunError> {
+    let group = parse::validate_color_group(group).map_err(RunError::from)?;
+    let conn = open_first()?;
+    print_device(conn.info());
+    let table = conn.read_color_table(group).map_err(RunError::from)?;
+    for line in parse::format_colors(&table, all) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Prints the RGB palette table (read-only: only the
+/// get-RGB-table request is sent).
+fn run_palette() -> Result<(), RunError> {
+    let conn = open_first()?;
+    print_device(conn.info());
+    let table = conn.read_rgb_table().map_err(RunError::from)?;
+    for line in parse::format_palette(&table) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Builds the portable profile bundle JSON for device blocks read
+/// from the keyboard: profile ID 1 under `name` (falling back to
+/// `Device dump` for a blank name), with no macros. Pure: needs no
+/// hardware, so unit tests can cover it.
+fn build_dump_bundle_json(
+    name: &str,
+    led_block: &LedBlock,
+    normal_layer: &Keymap,
+    fn_layer: &Keymap,
+    colors: &ColorTable,
+    palette: &RgbTable,
+) -> Result<String, String> {
+    let profile_name = if name.trim().is_empty() {
+        "Device dump"
+    } else {
+        name
+    };
+    let mut profile = Profile::blank(ProfileId(1), profile_name);
+    profile.set_led_block(led_block);
+    profile.set_normal_layer(normal_layer);
+    profile.set_fn_layer(fn_layer);
+    profile.set_colors(colors);
+    profile.set_palette(palette);
+    let bundle = ProfileBundle {
+        schema_version: SCHEMA_VERSION,
+        profile,
+        macros: Vec::new(),
+    };
+    serde_json::to_string_pretty(&bundle)
+        .map_err(|err| format!("serializing device dump failed: {err}"))
+}
+
+/// Reads every device block (read-only: only get requests are
+/// sent) and prints or writes the profile bundle JSON.
+fn run_dump(name: Option<String>, out: Option<PathBuf>) -> Result<(), RunError> {
+    let conn = open_first()?;
+    print_device(conn.info());
+    let led_block = conn.read_led_block().map_err(RunError::from)?;
+    let normal_layer = conn.read_keymap(Layer::Normal).map_err(RunError::from)?;
+    let fn_layer = conn.read_keymap(Layer::Fn).map_err(RunError::from)?;
+    let colors = conn.read_color_table(0).map_err(RunError::from)?;
+    let palette = conn.read_rgb_table().map_err(RunError::from)?;
+    let json = build_dump_bundle_json(
+        name.as_deref().unwrap_or("Device dump"),
+        &led_block,
+        &normal_layer,
+        &fn_layer,
+        &colors,
+        &palette,
+    )
+    .map_err(RunError::from)?;
+    match out {
+        Some(path) => {
+            std::fs::write(&path, &json).map_err(|err| {
+                RunError::Message(format!("writing {} failed: {err}", path.display()))
+            })?;
+            println!("wrote {}", path.display());
+        }
+        None => println!("{json}"),
     }
     Ok(())
 }
@@ -618,5 +648,9 @@ fn run(command: Command) -> Result<(), RunError> {
         } => run_play(&effect, fps, gap_ms, seconds),
         Command::Effects => run_effects(),
         Command::Settings => run_settings(),
+        Command::Colors { group, all } => run_colors(group, all),
+        Command::Palette => run_palette(),
+        Command::Dump { name, out } => run_dump(name, out),
+        Command::Profile { dir, command } => profiles::run(dir, command).map_err(RunError::from),
     }
 }

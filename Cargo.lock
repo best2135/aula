@@ -463,7 +463,9 @@ dependencies = [
  "aula-fx",
  "aula-hid",
  "aula-proto",
+ "aula-store",
  "clap",
+ "serde_json",
 ]
 
 [[package]]
