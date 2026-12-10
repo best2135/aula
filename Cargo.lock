@@ -505,6 +505,15 @@ name = "aula-proto"
 version = "0.0.1"
 
 [[package]]
+name = "aula-store"
+version = "0.0.1"
+dependencies = [
+ "aula-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aula-studio"
 version = "0.0.1"
 dependencies = [
