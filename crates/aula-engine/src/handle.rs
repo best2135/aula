@@ -18,6 +18,7 @@ use aula_proto::Frame;
 use aula_proto::Model;
 
 use crate::state::State;
+use crate::state::StreamingMode;
 
 /// Latest rendered frame, for on-screen previews.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +57,7 @@ pub(crate) enum Cmd {
     SetParam(String, ParamValue),
     SetBrightness(f32),
     SetGamma(f32),
+    SetStreamingMode(StreamingMode),
     Stop,
 }
 
@@ -78,6 +80,7 @@ pub(crate) struct Shared {
     pub(crate) state: State,
     pub(crate) stats: Stats,
     pub(crate) device_info: DeviceInfo,
+    pub(crate) streaming_mode: StreamingMode,
     /// Source ends of per-subscriber forwarder threads. Sending here
     /// never blocks (unbounded), and a dead subscriber is pruned when
     /// its send fails.
@@ -85,11 +88,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new() -> Shared {
+    fn new(streaming: StreamingMode) -> Shared {
         Shared {
             state: State::Disconnected,
             stats: Stats::default(),
             device_info: DeviceInfo::default(),
+            streaming_mode: streaming,
             subscribers: Vec::new(),
         }
     }
@@ -126,6 +130,14 @@ pub struct Config {
     /// Capture output audio and feed its bands to the effect.
     /// Best-effort, like `input`.
     pub audio: bool,
+    /// Whether rendered frames are streamed to the keyboard
+    /// ([`StreamingMode::Software`], the default) or the keyboard's
+    /// on-board lighting is left in charge
+    /// ([`StreamingMode::Onboard`]: the loop still connects, renders
+    /// for previews and polls the battery, but sends no `0x88`
+    /// packets). Changed live through
+    /// [`EngineHandle::set_streaming_mode`].
+    pub streaming: StreamingMode,
 }
 
 impl Default for Config {
@@ -142,6 +154,7 @@ impl Default for Config {
             connect: true,
             input: true,
             audio: true,
+            streaming: StreamingMode::Software,
         }
     }
 }
@@ -158,7 +171,7 @@ impl EngineHandle {
     /// Spawn the loop thread with `config` and return its handle.
     /// The loop starts in [`State::Disconnected`] and connects at once.
     pub fn start(config: Config) -> EngineHandle {
-        let shared = Arc::new(Mutex::new(Shared::new()));
+        let shared = Arc::new(Mutex::new(Shared::new(config.streaming)));
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let thread_shared = Arc::clone(&shared);
@@ -202,6 +215,28 @@ impl EngineHandle {
     /// Set master gamma, clamped by the fx engine.
     pub fn set_gamma(&self, value: f32) -> bool {
         self.cmd.send(Cmd::SetGamma(value)).is_ok()
+    }
+
+    /// Switch between streaming rendered frames to the keyboard
+    /// ([`StreamingMode::Software`]) and leaving its on-board lighting
+    /// in charge ([`StreamingMode::Onboard`]: no `0x88` packets are
+    /// sent, while the loop keeps the connection, the preview and the
+    /// battery poll alive). Switching back to software while running
+    /// forces a full keyframe on the next tick. Takes effect at the
+    /// next tick, and is reflected by [`Self::streaming_mode`] at once.
+    /// Returns false only if the loop thread is already gone.
+    pub fn set_streaming_mode(&self, mode: StreamingMode) -> bool {
+        let sent = self.cmd.send(Cmd::SetStreamingMode(mode)).is_ok();
+        if sent {
+            self.lock_shared().streaming_mode = mode;
+        }
+        sent
+    }
+
+    /// The streaming mode currently in effect (or last requested
+    /// through [`Self::set_streaming_mode`]).
+    pub fn streaming_mode(&self) -> StreamingMode {
+        self.lock_shared().streaming_mode
     }
 
     /// Subscribe to rendered frames for an on-screen preview.

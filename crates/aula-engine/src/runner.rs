@@ -102,12 +102,18 @@ impl Runner {
         self.lock_shared().state = machine.to_state();
     }
 
-    /// Apply every queued command. Returns true when a stop was
-    /// requested (by command or by the handle's drop flag).
-    fn drain_commands(&mut self) -> bool {
+    /// Apply every queued command. Effect and parameter changes apply
+    /// directly; a streaming-mode change cannot, because it alters
+    /// what the machine does on future ticks, so it is returned as an
+    /// [`Event`] for the caller to feed through `step` (and execute
+    /// the result of) between ticks. The shared mode the handle reads
+    /// is updated here too, as the handle already updated it when the
+    /// command was sent.
+    fn drain_commands(&mut self) -> Vec<Event> {
         if self.stop_flag.load(Ordering::SeqCst) {
             self.stop_requested = true;
         }
+        let mut events = Vec::new();
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             match cmd {
                 Cmd::SetEffect(effect) => self.fx.set_effect(effect),
@@ -116,10 +122,17 @@ impl Runner {
                 }
                 Cmd::SetBrightness(value) => self.fx.set_brightness(value),
                 Cmd::SetGamma(value) => self.fx.set_gamma(value),
+                Cmd::SetStreamingMode(mode) => {
+                    self.lock_shared().streaming_mode = mode;
+                    events.push(Event::SetStreamingMode {
+                        mode,
+                        now: self.now(),
+                    });
+                }
                 Cmd::Stop => self.stop_requested = true,
             }
         }
-        self.stop_requested
+        events
     }
 
     /// Feed queued key presses and the latest audio bands to the fx
@@ -295,10 +308,24 @@ impl Runner {
     }
 
     /// Sleep until `deadline` in short slices so stops and commands
-    /// stay responsive. Returns true when a stop was requested.
-    fn sleep_until(&mut self, deadline: Instant) -> bool {
+    /// stay responsive. Streaming-mode commands drained along the way
+    /// are stepped through the machine (advancing `machine`) and their
+    /// actions executed before the sleep continues, so a switch takes
+    /// effect between ticks, not at the next one. Returns true when a
+    /// stop was requested.
+    fn sleep_until(&mut self, deadline: Instant, machine: &mut Machine) -> bool {
         loop {
-            if self.drain_commands() {
+            for event in self.drain_commands() {
+                let (next, effects) = step(*machine, event);
+                *machine = next;
+                self.set_state(*machine);
+                let (next, shutdown) = self.execute(*machine, effects);
+                *machine = next;
+                if shutdown {
+                    return true;
+                }
+            }
+            if self.stop_requested {
                 return true;
             }
             let remaining = deadline.checked_duration_since(Instant::now());
@@ -316,7 +343,7 @@ impl Runner {
     fn run(mut self) {
         let fps = self.config.fps.clamp(1, 240);
         let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
-        let (mut machine, mut actions) = step(Machine::Disconnected, Event::Start);
+        let (mut machine, mut actions) = step(Machine::new(self.config.streaming), Event::Start);
         self.set_state(machine);
         let mut deadline = self.started + interval;
         loop {
@@ -325,7 +352,7 @@ impl Runner {
             if shutdown {
                 break;
             }
-            if self.sleep_until(deadline) {
+            if self.sleep_until(deadline, &mut machine) {
                 let (next, effects) = step(machine, Event::Stop);
                 machine = next;
                 self.set_state(machine);
@@ -344,7 +371,7 @@ impl Runner {
             self.set_state(machine);
             actions = effects;
         }
-        self.set_state(Machine::Stopped);
+        self.set_state(machine);
     }
 }
 
