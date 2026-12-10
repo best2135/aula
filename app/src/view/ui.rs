@@ -1,4 +1,4 @@
-//! The few controls every panel shares: bordered buttons, segmented
+//! The few controls every panel shares: text buttons, segmented
 //! choices and section blocks. Flat fills and hairlines, no glow.
 
 use rune::{El, col, row, text};
@@ -6,57 +6,32 @@ use rune::{El, col, row, text};
 use super::theme;
 use crate::App;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    /// Bordered, the default.
-    Plain,
-    /// Orange outline: live, record or the current target.
-    Accent,
-    /// No border until hovered.
-    Ghost,
-}
-
+/// A quiet text button: no border until hovered.
 pub fn button(
     key: impl Into<String>,
     label: impl Into<String>,
-    tone: Tone,
     on_press: impl Fn(&mut App) + 'static,
 ) -> El {
-    sized(key, label.into(), tone, 32.0, 12.0, theme::LABEL, on_press)
+    sized(key, label.into(), 32.0, 12.0, theme::LABEL, on_press)
 }
 
-/// A small button for long lists of choices.
+/// A smaller [`button`] for rows in a list.
 pub fn chip(
     key: impl Into<String>,
     label: impl Into<String>,
-    tone: Tone,
     on_press: impl Fn(&mut App) + 'static,
 ) -> El {
-    sized(key, label.into(), tone, 26.0, 8.0, theme::SMALL, on_press)
+    sized(key, label.into(), 26.0, 8.0, theme::SMALL, on_press)
 }
 
 fn sized(
     key: impl Into<String>,
     label: String,
-    tone: Tone,
     h: f32,
     px: f32,
     font: rune::TextStyle,
     on_press: impl Fn(&mut App) + 'static,
 ) -> El {
-    let (fill, border, color) = match tone {
-        Tone::Plain => (theme::wash(), theme::edge(), theme::text()),
-        Tone::Accent => (
-            theme::accent().alpha(0.1),
-            theme::accent(),
-            theme::accent_soft(),
-        ),
-        Tone::Ghost => (
-            theme::panel().alpha(0.0),
-            theme::panel().alpha(0.0),
-            theme::muted(),
-        ),
-    };
     row()
         .key(key)
         .role("button")
@@ -66,15 +41,13 @@ fn sized(
         .px(px)
         .center()
         .radius(if h < 30.0 { 5.0 } else { 6.0 })
-        .fill(fill)
-        .border(1.0, border)
         .hover(theme::hover())
         .on_press(on_press)
         .child(
             text(label)
                 .key("label")
                 .font(font)
-                .color(color)
+                .color(theme::muted())
                 .a11y_hidden(),
         )
 }

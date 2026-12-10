@@ -32,15 +32,27 @@ pub fn fit_unit(area: [f32; 2]) -> f32 {
     by_w.min(by_h).clamp(30.0, 64.0).floor()
 }
 
-fn legend_style(label: &str, w: f32, u: f32) -> rune::TextStyle {
+/// Two legend sizes only: single characters, and everything else.
+fn legend_style(label: &str, u: f32) -> rune::TextStyle {
     let k = (u / 50.0).clamp(0.75, 1.2);
-    let chars = label.chars().count();
-    if chars <= 1 {
-        rune::TextStyle::new(13.0 * k, 560.0)
-    } else if chars <= 3 || w > 1.6 * u {
-        rune::TextStyle::new(10.5 * k, 560.0)
+    if label.chars().count() <= 1 {
+        rune::TextStyle::new(14.0 * k, 500.0)
     } else {
-        rune::TextStyle::new(9.0 * k, 580.0)
+        rune::TextStyle::new(10.5 * k, 500.0)
+    }
+}
+
+/// Shorter legends than the layout's names, as printed on real caps.
+fn legend(label: &'static str) -> &'static str {
+    match label {
+        "Left" => "←",
+        "Right" => "→",
+        "Up" => "↑",
+        "Down" => "↓",
+        "Caps Lock" => "Caps",
+        "Backspace" => "Bksp",
+        "Delete" => "Del",
+        other => other,
     }
 }
 
@@ -55,7 +67,8 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
     let w = key.w * u - INSET * 2.0;
     let h = key.h * u - INSET * 2.0;
     let light = theme::led(color);
-    let on = intensity(color);
+    // Editing keys, the lighting steps back so selection and changes read.
+    let on = intensity(color) * if editing { 0.25 } else { 1.0 };
     let keys = &app.studio.keys;
     let remapped = editing && keys.is_remapped(keys.layer, key.led);
     let (label, legend) = if remapped {
@@ -65,8 +78,8 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
         )
     } else {
         (
-            key.label.to_owned(),
-            oklch(0.42, 0.01, 270.0).mix(light.mix(Color::WHITE, 0.35), on.powf(0.6)),
+            legend(key.label).to_owned(),
+            oklch(0.5, 0.008, 270.0).mix(light.mix(Color::WHITE, 0.35), on.powf(0.6)),
         )
     };
 
@@ -102,7 +115,7 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
         .child(
             text(label.clone())
                 .key("legend")
-                .font(legend_style(&label, w, u))
+                .font(legend_style(&label, u))
                 .color(legend)
                 .a11y_hidden(),
         )
@@ -111,12 +124,13 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
 fn knob(u: f32) -> Option<El> {
     let k = F75_ANSI.knob?;
     let d = k.d * u - INSET * 2.0;
-    let grip = |a: f32| {
-        (
-            a,
-            oklch(0.34 + 0.1 * (a * 12.566).cos().abs(), 0.004, 270.0),
-        )
-    };
+    // Fine knurling: 24 alternating ridges around the rim.
+    let ridges: Vec<(f32, Color)> = (0..=24)
+        .map(|i| {
+            let l = if i % 2 == 0 { 0.24 } else { 0.19 };
+            (i as f32 / 24.0, oklch(l, 0.004, 270.0))
+        })
+        .collect();
     Some(
         el().key("knob")
             .role("img")
@@ -124,20 +138,24 @@ fn knob(u: f32) -> Option<El> {
             .absolute(PAD + k.x * u + INSET, PAD + k.y * u + INSET)
             .size(d, d)
             .radius(d / 2.0)
-            .fill(oklch(0.3, 0.004, 270.0))
-            .conic_gradient(
-                [0.5, 0.5],
-                0.0,
-                [grip(0.0), grip(0.25), grip(0.5), grip(0.75), grip(1.0)],
-            )
-            .border(1.0, oklcha(1.0, 0.0, 0.0, 0.12))
-            .shadow(3.0, 8.0, oklcha(0.0, 0.0, 0.0, 0.6))
+            .fill(oklch(0.2, 0.004, 270.0))
+            .conic_gradient([0.5, 0.5], 0.0, ridges)
+            .border(1.0, oklcha(1.0, 0.0, 0.0, 0.1))
+            .shadow(2.0, 6.0, oklcha(0.0, 0.0, 0.0, 0.6))
+            .center()
             .child(
-                el().key("knob-mark")
-                    .absolute(d / 2.0 - 1.5, 5.0)
-                    .size(3.0, 9.0)
-                    .radius(1.5)
-                    .fill(theme::text().alpha(0.8)),
+                el().key("knob-face")
+                    .size(d - 8.0, d - 8.0)
+                    .radius((d - 8.0) / 2.0)
+                    .fill(oklch(0.17, 0.005, 270.0))
+                    .gradient(oklch(0.21, 0.005, 270.0), oklch(0.14, 0.005, 270.0))
+                    .child(
+                        el().key("knob-mark")
+                            .absolute((d - 8.0) / 2.0 - 1.0, 5.0)
+                            .size(2.0, 8.0)
+                            .radius(1.0)
+                            .fill(theme::text().alpha(0.7)),
+                    ),
             ),
     )
 }

@@ -54,10 +54,6 @@ pub fn edge() -> Color {
     Color::WHITE.alpha(0.12)
 }
 
-pub fn wash() -> Color {
-    Color::WHITE.alpha(0.03)
-}
-
 pub fn hover() -> Color {
     Color::WHITE.alpha(0.06)
 }
@@ -66,6 +62,7 @@ pub const TABULAR: &str = "tnum";
 
 pub const WORDMARK: TextStyle = TextStyle::new(15.0, 600.0);
 pub const TAB: TextStyle = TextStyle::new(14.5, 500.0);
+pub const HEADING: TextStyle = TextStyle::new(16.0, 600.0);
 pub const TITLE: TextStyle = TextStyle::new(20.0, 600.0);
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
 pub const LABEL: TextStyle = TextStyle::new(13.0, 500.0);

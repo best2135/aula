@@ -1,12 +1,12 @@
 //! The Keys panel. Pick a key on the board, then press what it should
-//! send, or find it in the list. Changed keys are listed at the bottom.
+//! send, or find it in the grid below. Changed keys sit in between.
 
-use aula_proto::{ASSIGNABLE_ACTIONS, ActionCategory, F75_ANSI, Layer};
-use rune::{El, col, el, row, text};
+use aula_proto::{ASSIGNABLE_ACTIONS, ActionCategory, F75_ANSI, KeyAction, Layer};
+use rune::{El, GridTrack, col, el, row, text};
 use rune_kit::TextInput;
 
 use super::theme;
-use super::ui::{self, Tone};
+use super::ui;
 use crate::App;
 use crate::keys::KeysEvent;
 use crate::state::Event;
@@ -19,14 +19,15 @@ const CATEGORIES: [(ActionCategory, &str); 5] = [
     (ActionCategory::System, "System"),
 ];
 
+/// A keycap drawn in the panel, sized to its legend.
 fn cap(key: &str, label: impl Into<String>, accent: bool) -> El {
     row()
         .key(key.to_owned())
-        .min_w(56.0)
-        .h(56.0)
-        .px(14.0)
+        .min_w(44.0)
+        .h(44.0)
+        .px(12.0)
         .center()
-        .radius(8.0)
+        .radius(7.0)
         .fill(theme::raised())
         .border(
             1.0,
@@ -39,7 +40,7 @@ fn cap(key: &str, label: impl Into<String>, accent: bool) -> El {
         .child(
             text(label.into())
                 .key("legend")
-                .font(theme::TITLE)
+                .font(theme::HEADING)
                 .color(if accent {
                     theme::accent_soft()
                 } else {
@@ -48,28 +49,18 @@ fn cap(key: &str, label: impl Into<String>, accent: bool) -> El {
         )
 }
 
-fn head(app: &App) -> El {
-    let keys = &app.studio.keys;
+fn layers(app: &App) -> El {
     col()
         .key("keys-head")
         .w_full()
         .px(20.0)
-        .pt(18.0)
-        .pb(18.0)
-        .gap(12.0)
+        .py(16.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme::line())
         .child(ui::segmented(
             "layer",
             &[(Layer::Normal, "Base layer"), (Layer::Fn, "Fn layer")],
-            keys.layer,
+            app.studio.keys.layer,
             |l| Event::Keys(KeysEvent::Layer(l)),
-        ))
-        .child(ui::note(
-            "layer-note",
-            match keys.layer {
-                Layer::Normal => "What each key does on its own.",
-                Layer::Fn => "What each key does while Fn is held.",
-            },
         ))
 }
 
@@ -78,66 +69,41 @@ fn nothing_selected() -> El {
         .key("pick")
         .w_full()
         .px(20.0)
-        .py(28.0)
+        .py(24.0)
         .gap(6.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme::line())
         .child(
             text("Click a key on the board")
                 .key("pick-title")
-                .font(theme::TITLE)
+                .font(theme::HEADING)
                 .color(theme::text()),
         )
         .child(ui::note(
             "pick-note",
-            "Then press the key or shortcut it should send instead, or pick one from a list.",
+            "Then press what it should send instead, or choose it below.",
         ))
 }
 
-fn selected(app: &App, index: usize) -> El {
-    let keys = &app.studio.keys;
-    let key = &F75_ANSI.keys[index];
-    let layer = keys.layer;
-    let action = keys.action(layer, key.led);
-    let changed = keys.is_remapped(layer, key.led);
-    let led = key.led;
-
-    let mut swap = row()
-        .key("swap")
-        .w_full()
-        .gap(12.0)
-        .center_y()
-        .child(cap("from", key.label, false))
-        .child(
-            text("→")
-                .key("arrow")
-                .font(theme::TITLE)
-                .color(theme::dim()),
+fn listen_field(listening: bool) -> El {
+    let (label, color) = if listening {
+        (
+            "Listening. Press a key or shortcut, Esc cancels",
+            theme::accent_soft(),
         )
-        .child(cap("to", action.display_name(), changed))
-        .child(el().key("swap-gap").grow(1.0));
-    if changed {
-        swap = swap.child(ui::button(
-            "reset",
-            "Reset",
-            Tone::Plain,
-            move |app: &mut App| app.send(Event::Keys(KeysEvent::Revert(layer, led))),
-        ));
-    }
-
-    let listening = keys.listening;
-    let listen = row()
+    } else {
+        ("Click, then press the new key", theme::muted())
+    };
+    row()
         .key("listen")
         .role("button")
         .label("Press a key to assign it")
         .focusable(true)
         .w_full()
-        .h(52.0)
-        .center()
-        .radius(8.0)
-        .fill(if listening {
-            theme::accent().alpha(0.1)
-        } else {
-            theme::field()
-        })
+        .h(38.0)
+        .px(12.0)
+        .center_y()
+        .radius(6.0)
+        .fill(theme::field())
         .border(
             1.0,
             if listening {
@@ -149,30 +115,182 @@ fn selected(app: &App, index: usize) -> El {
         .hover(theme::hover())
         .on_press(move |app: &mut App| app.send(Event::Keys(KeysEvent::Listen(!listening))))
         .child(
-            text(if listening {
-                "Press a key or shortcut now. Esc cancels."
-            } else {
-                "Click here, then press a key or shortcut"
-            })
-            .key("listen-label")
-            .font(theme::LABEL)
-            .color(if listening {
-                theme::accent_soft()
-            } else {
-                theme::text()
-            })
-            .a11y_hidden(),
-        );
+            text(label)
+                .key("listen-label")
+                .font(theme::BODY)
+                .color(color)
+                .a11y_hidden(),
+        )
+}
 
+fn selected(app: &App, index: usize) -> El {
+    let keys = &app.studio.keys;
+    let key = &F75_ANSI.keys[index];
+    let layer = keys.layer;
+    let led = key.led;
+    let changed = keys.is_remapped(layer, led);
+
+    let mut swap = row()
+        .key("swap")
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(cap("from", key.label, false))
+        .child(
+            text("→")
+                .key("arrow")
+                .font(theme::HEADING)
+                .color(theme::dim()),
+        )
+        .child(cap("to", keys.action(layer, led).display_name(), changed))
+        .child(el().key("swap-gap").grow(1.0));
+    if changed {
+        swap = swap.child(ui::button("reset", "Reset", move |app: &mut App| {
+            app.send(Event::Keys(KeysEvent::Revert(layer, led)))
+        }));
+    }
     col()
         .key("selected")
         .w_full()
         .px(20.0)
         .py(18.0)
-        .gap(14.0)
+        .gap(12.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme::line())
         .child(swap)
-        .child(listen)
+        .child(listen_field(keys.listening))
+}
+
+fn changes(app: &App) -> Option<El> {
+    let keys = &app.studio.keys;
+    let changed = keys.remapped();
+    if changed.is_empty() {
+        return None;
+    }
+    let mut list = col().key("changed-list").w_full();
+    for (layer, i) in &changed {
+        let (layer, key) = (*layer, &F75_ANSI.keys[*i]);
+        let led = key.led;
+        let fn_mark = if layer == Layer::Fn { "Fn + " } else { "" };
+        list = list.child(
+            ui::spread(&format!("change-{}-{i}", layer.sub()))
+                .h(32.0)
+                .child(
+                    row()
+                        .key("what")
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(format!("{fn_mark}{}", key.label))
+                                .key("from")
+                                .font(theme::LABEL)
+                                .color(theme::soft()),
+                        )
+                        .child(
+                            text("→")
+                                .key("arrow")
+                                .font(theme::LABEL)
+                                .color(theme::dim()),
+                        )
+                        .child(
+                            text(keys.action(layer, led).display_name())
+                                .key("to")
+                                .font(theme::LABEL)
+                                .color(theme::accent_soft()),
+                        ),
+                )
+                .child(ui::chip("revert", "Revert", move |app: &mut App| {
+                    app.send(Event::Keys(KeysEvent::Revert(layer, led)))
+                })),
+        );
+    }
+    Some(
+        ui::section("changed", &format!("Changed · {}", changed.len()))
+            .gap(6.0)
+            .child(list)
+            .child(ui::note(
+                "write-note",
+                "Kept in Aula Studio for now. Writing keymaps to the F75 is not tested yet.",
+            )),
+    )
+}
+
+/// Categories as quiet text tabs, underlined when chosen.
+fn categories(current: ActionCategory) -> El {
+    let mut tabs = row()
+        .key("categories")
+        .role("tablist")
+        .w_full()
+        .gap(16.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme::line());
+    for (i, (c, label)) in CATEGORIES.into_iter().enumerate() {
+        let on = c == current;
+        tabs = tabs.child(
+            el().key(format!("category-{i}"))
+                .role("tab")
+                .label(label)
+                .checked(on)
+                .focusable(true)
+                .h(30.0)
+                .center()
+                .border_sides(
+                    [0.0, 0.0, 1.5, 0.0],
+                    if on {
+                        theme::text()
+                    } else {
+                        theme::text().alpha(0.0)
+                    },
+                )
+                .on_press(move |app: &mut App| app.send(Event::Keys(KeysEvent::Category(c))))
+                .child(
+                    text(label)
+                        .key("label")
+                        .font(theme::LABEL)
+                        .color(if on { theme::text() } else { theme::muted() })
+                        .a11y_hidden(),
+                ),
+        );
+    }
+    tabs
+}
+
+fn cell(n: usize, name: &'static str, action: KeyAction, current: bool) -> El {
+    row()
+        .key(format!("action-{n}"))
+        .role("button")
+        .label(name)
+        .focusable(true)
+        .min_w(0.0)
+        .h(32.0)
+        .px(6.0)
+        .center()
+        .radius(5.0)
+        .fill(if current {
+            theme::accent().alpha(0.12)
+        } else {
+            theme::field()
+        })
+        .border(
+            1.0,
+            if current {
+                theme::accent()
+            } else {
+                theme::field()
+            },
+        )
+        .hover(theme::hover())
+        .on_press(move |app: &mut App| app.send(Event::Keys(KeysEvent::Assign(action))))
+        .child(
+            text(name)
+                .key("label")
+                .truncate()
+                .font(theme::SMALL)
+                .color(if current {
+                    theme::accent_soft()
+                } else {
+                    theme::soft()
+                })
+                .a11y_hidden(),
+        )
 }
 
 fn choices(app: &App) -> El {
@@ -182,100 +300,62 @@ fn choices(app: &App) -> El {
         .studio
         .selected_key
         .map(|i| keys.action(keys.layer, F75_ANSI.keys[i].led));
-
-    let mut list = row().key("actions").w_full().flex_wrap().gap(4.0);
-    let mut shown = 0;
-    for a in ASSIGNABLE_ACTIONS {
-        let hit = if query.is_empty() {
-            a.category == keys.category
-        } else {
-            a.name.to_lowercase().contains(&query)
-        };
-        if !hit {
-            continue;
-        }
-        shown += 1;
-        let action = a.action;
-        let tone = if current == Some(action) {
-            Tone::Accent
-        } else {
-            Tone::Plain
-        };
-        list = list.child(ui::chip(
-            format!("action-{shown}"),
-            a.name,
-            tone,
-            move |app: &mut App| app.send(Event::Keys(KeysEvent::Assign(action))),
-        ));
+    let hits: Vec<_> = ASSIGNABLE_ACTIONS
+        .iter()
+        .filter(|a| {
+            if query.is_empty() {
+                a.category == keys.category
+            } else {
+                a.name.to_lowercase().contains(&query)
+            }
+        })
+        .collect();
+    // Single keys pack four to a row; longer names get two.
+    let short = hits.iter().all(|a| a.name.chars().count() <= 11);
+    let tracks: &[GridTrack] = if short {
+        &[
+            GridTrack::fr(1.0),
+            GridTrack::fr(1.0),
+            GridTrack::fr(1.0),
+            GridTrack::fr(1.0),
+        ]
+    } else {
+        &[GridTrack::fr(1.0), GridTrack::fr(1.0)]
+    };
+    let mut grid = el().key("actions").w_full().grid_columns(tracks).gap(4.0);
+    for (n, a) in hits.iter().enumerate() {
+        grid = grid.child(cell(n, a.name, a.action, current == Some(a.action)));
     }
 
-    let mut block = ui::section("choose", "Or choose").child(
+    let mut block = ui::section("choose", "Choose").child(
         TextInput::new(&keys.query)
-            .placeholder("Search: P, volume, click, lock")
+            .placeholder("Search every key and action")
             .width(Some(340.0))
             .on_edit(|app: &mut App| &mut app.studio.keys.query)
             .build(&theme::kit())
             .key("search"),
     );
     if query.is_empty() {
-        block = block.child(ui::segmented("category", &CATEGORIES, keys.category, |c| {
-            Event::Keys(KeysEvent::Category(c))
-        }));
+        block = block.child(categories(keys.category));
     }
-    if shown == 0 {
+    if hits.is_empty() {
         block.child(ui::note("no-match", "Nothing matches."))
     } else {
-        block.child(list)
+        block.child(grid)
     }
-}
-
-fn changes(app: &App) -> El {
-    let keys = &app.studio.keys;
-    let changed = keys.remapped();
-    let mut block = ui::section("changed", "Changed keys");
-    if changed.is_empty() {
-        return block.child(ui::note(
-            "none-changed",
-            "Every key does what it did from the factory.",
-        ));
-    }
-    for (layer, i) in changed {
-        let key = &F75_ANSI.keys[i];
-        let led = key.led;
-        let fn_mark = if layer == Layer::Fn { "Fn + " } else { "" };
-        block = block.child(
-            ui::spread(&format!("change-{}-{i}", layer.sub()))
-                .child(
-                    text(format!(
-                        "{fn_mark}{}  →  {}",
-                        key.label,
-                        keys.action(layer, led).display_name()
-                    ))
-                    .key("what")
-                    .font(theme::LABEL)
-                    .color(theme::soft()),
-                )
-                .child(ui::button(
-                    "revert",
-                    "Revert",
-                    Tone::Ghost,
-                    move |app: &mut App| app.send(Event::Keys(KeysEvent::Revert(layer, led))),
-                )),
-        );
-    }
-    block.child(ui::note(
-        "write-note",
-        "Kept in Aula Studio for now. Writing keymaps to the F75 is not tested yet.",
-    ))
 }
 
 pub fn panel(app: &App) -> El {
-    let body = col().key("keys").w_full().child(head(app));
-    match app.studio.selected_key {
-        Some(i) => body
-            .child(selected(app, i))
-            .child(changes(app))
-            .child(choices(app)),
-        None => body.child(nothing_selected()).child(changes(app)),
+    let mut body = col().key("keys").w_full().child(layers(app));
+    body = match app.studio.selected_key {
+        Some(i) => body.child(selected(app, i)),
+        None => body.child(nothing_selected()),
+    };
+    if let Some(c) = changes(app) {
+        body = body.child(c);
     }
+    if app.studio.selected_key.is_some() {
+        body = body.child(choices(app));
+    }
+    body
 }
