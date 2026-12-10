@@ -9,6 +9,7 @@ mod connection;
 mod descriptor;
 mod device;
 mod error;
+mod transfer;
 
 pub use connection::Connection;
 pub use descriptor::usage_pages;
@@ -19,3 +20,5 @@ pub use device::discover;
 pub use device::find;
 pub use device::parse_hid_id;
 pub use error::Error;
+pub use transfer::DEFAULT_OVERALL_TIMEOUT;
+pub use transfer::DEFAULT_PACKET_TIMEOUT;
