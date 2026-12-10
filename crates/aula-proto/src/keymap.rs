@@ -568,6 +568,28 @@ impl Keymap {
 }
 
 impl ColorTable {
+    /// A table with every key off (black).
+    pub fn all_off() -> Self {
+        ColorTable {
+            colors: [Rgb::default(); MATRIX_ENTRIES],
+        }
+    }
+
+    /// The request packet that starts reading the color table for
+    /// `group` (`Command::GetColors`, sub = `group`).
+    pub fn get_request(group: u8) -> Packet {
+        build_get_request(Command::GetColors, group)
+    }
+
+    /// The `Command::SetColors` packet sequence (sub = `group`)
+    /// writing this table: 378 bytes, 27 packets. The device readback
+    /// is a confirmed 378 bytes, while the OEM write buffer is 384
+    /// bytes; see `docs/protocol/wireless.md` and
+    /// `docs/protocol/oem/lighting.md`.
+    pub fn set_packets(&self, group: u8) -> Vec<Packet> {
+        write_packets(Command::SetColors, group, &self.encode())
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self, ColorTableError> {
         let b: [u8; COLOR_TABLE_LEN] = bytes
             .try_into()

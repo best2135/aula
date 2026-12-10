@@ -99,6 +99,46 @@ fn worked_example_matrix_entry_and_repeat_modes() {
 }
 
 #[test]
+fn key_action_converts_the_matrix_entry() {
+    use crate::keymap::KeyAction;
+    // Times(1): hardware mode 1, count 1, at buffer index 0.
+    assert_eq!(
+        worked_macro().key_action(0),
+        KeyAction::Macro {
+            mode: 1,
+            count: 1,
+            buffer_id_minus_one: 0,
+        }
+    );
+    // Repeat rows (§3) with a later buffer index.
+    let tap = vec![Action::KeyDown { usage: 0x04 }];
+    let m = Macro::new("x", Repeat::Times(3), tap.clone()).unwrap();
+    assert_eq!(m.key_action(2).to_bytes(), m.matrix_entry(2));
+    assert_eq!(m.key_action(2).to_bytes(), [0x03, 0x01, 3, 2]);
+    for (repeat, mode, count) in [
+        (Repeat::UntilReleased, 2, 1),
+        (Repeat::UntilAnyKeyPressed, 4, 1),
+        (Repeat::Unset, 0, 1),
+    ] {
+        let m = Macro::new("x", repeat, tap.clone()).unwrap();
+        assert_eq!(
+            m.key_action(5),
+            KeyAction::Macro {
+                mode,
+                count,
+                buffer_id_minus_one: 5,
+            }
+        );
+    }
+    // Upload and read use the named commands, not `Other` bytes.
+    let packets = macro_upload_packets(&[0xabu8; 4]).unwrap();
+    assert!(packets.iter().all(|p| p.command() == Command::SetMacro));
+    assert_eq!(Command::SetMacro.byte(), MACRO_WRITE_CMD);
+    assert_eq!(macro_read_request().command(), Command::GetMacro);
+    assert_eq!(Command::GetMacro.byte(), MACRO_READ_CMD);
+}
+
+#[test]
 fn event_kinds_encode_byte_exact() {
     // §2.3 kinds row (0 key, 1 modifier, 2 mouse button, 3 move X,
     // 4 move Y, 5 wheel) with §2.2 packing: byte0 =
