@@ -411,3 +411,49 @@ fn layer_sub_modes() {
     assert_eq!(Layer::from_sub(1), Some(Layer::Fn));
     assert_eq!(Layer::from_sub(2), None);
 }
+
+#[test]
+fn color_table_all_off() {
+    let table = ColorTable::all_off();
+    assert!(table.colors.iter().all(|c| *c == Rgb::default()));
+    assert_eq!(table.encode(), [0u8; COLOR_TABLE_LEN]);
+    assert_eq!(table.get(0), Some(Rgb::default()));
+}
+
+#[test]
+fn color_table_get_request_and_set_packets() {
+    use crate::Packet;
+    for group in [0u8, 1, 2] {
+        let req = ColorTable::get_request(group);
+        assert_eq!(req.command(), Command::GetColors);
+        assert_eq!(req.command().byte(), 0x42);
+        assert_eq!(req.total(), 1);
+        assert_eq!(req.index(), 0);
+        assert_eq!(req.byte4(), group << 4);
+    }
+    let bytes = unhex(COLORS_HEX);
+    let table = ColorTable::parse(&bytes).unwrap();
+    // 378 bytes at 14 bytes per packet, sub-mode = group.
+    for group in [0u8, 1] {
+        let packets = table.set_packets(group);
+        assert_eq!(packets.len(), 27);
+        let mut reassembled = Vec::new();
+        for (i, packet) in packets.iter().enumerate() {
+            assert_eq!(Packet::parse(packet.bytes()).unwrap(), *packet);
+            assert_eq!(packet.command(), Command::SetColors);
+            assert_eq!(packet.total(), 27);
+            assert_eq!(packet.index() as usize, i);
+            assert_eq!(packet.byte4(), (group << 4) | 14);
+            reassembled.extend_from_slice(packet.payload());
+        }
+        assert_eq!(reassembled, bytes);
+    }
+    // All-off writes an all-zero 378-byte table.
+    let off_packets = ColorTable::all_off().set_packets(0);
+    assert_eq!(off_packets.len(), 27);
+    assert!(
+        off_packets
+            .iter()
+            .all(|p| p.payload().iter().all(|b| *b == 0))
+    );
+}
