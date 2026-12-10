@@ -2,6 +2,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
+use aula_proto::wired::REPORT_ID as WIRED_REPORT_ID;
+use aula_proto::wired::WiredReport;
 use aula_proto::{PACKET_LEN, Packet, REPORT_ID};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -10,10 +12,11 @@ use crate::error::Error;
 
 /// A connection to one keyboard's vendor hidraw node.
 ///
-/// Only the dongle transport carries packet I/O today. Wired devices are
-/// discovered by [`crate::discover`] but [`Connection::open`] refuses them
-/// with [`Error::UnsupportedTransport`]: their 520-byte feature-report
-/// framing has not been confirmed on an F75.
+/// The dongle transport carries 20-byte packet I/O ([`Connection::send`],
+/// [`Connection::recv`], [`Connection::request`]); the wired transport
+/// carries 520-byte feature reports ([`Connection::send_wired_report`],
+/// [`Connection::recv_wired_report`]). Calling a method for the other
+/// transport returns [`Error::UnsupportedTransport`].
 #[derive(Debug)]
 pub struct Connection {
     file: File,
@@ -22,9 +25,6 @@ pub struct Connection {
 
 impl Connection {
     pub fn open(info: &DeviceInfo) -> Result<Self, Error> {
-        if info.transport == Transport::Wired {
-            return Err(Error::UnsupportedTransport(Transport::Wired));
-        }
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -40,8 +40,11 @@ impl Connection {
         &self.info
     }
 
-    /// Writes one packet to the device.
+    /// Writes one packet to the device. Dongle transport only.
     pub fn send(&self, packet: &Packet) -> Result<(), Error> {
+        if self.info.transport != Transport::Dongle {
+            return Err(Error::UnsupportedTransport(self.info.transport));
+        }
         (&self.file)
             .write_all(packet.bytes())
             .map_err(|err| Error::from_io_at(err, &self.info.path))
@@ -50,6 +53,9 @@ impl Connection {
     /// Reads the next valid packet, discarding unrelated input reports
     /// (other report IDs, other lengths) until `timeout` elapses.
     pub fn recv(&self, timeout: Duration) -> Result<Packet, Error> {
+        if self.info.transport != Transport::Dongle {
+            return Err(Error::UnsupportedTransport(self.info.transport));
+        }
         let deadline = Instant::now() + timeout;
         self.recv_before(deadline, None)
     }
@@ -57,9 +63,32 @@ impl Connection {
     /// Sends `packet` and returns the first reply whose command byte
     /// matches the request's, discarding anything else, within `timeout`.
     pub fn request(&self, packet: &Packet, timeout: Duration) -> Result<Packet, Error> {
+        if self.info.transport != Transport::Dongle {
+            return Err(Error::UnsupportedTransport(self.info.transport));
+        }
         self.send(packet)?;
         let deadline = Instant::now() + timeout;
         self.recv_before(deadline, Some(packet.command().byte()))
+    }
+
+    /// Sends one 520-byte feature report. Wired transport only.
+    pub fn send_wired_report(&self, report: &WiredReport) -> Result<(), Error> {
+        if self.info.transport != Transport::Wired {
+            return Err(Error::UnsupportedTransport(self.info.transport));
+        }
+        crate::feature::send_feature_report(&self.file, report.bytes())
+            .map_err(|err| Error::from_io_at(err, &self.info.path))
+    }
+
+    /// Receives one 520-byte feature report. Wired transport only.
+    pub fn recv_wired_report(&self) -> Result<WiredReport, Error> {
+        if self.info.transport != Transport::Wired {
+            return Err(Error::UnsupportedTransport(self.info.transport));
+        }
+        let bytes = crate::feature::recv_feature_report(&self.file, WIRED_REPORT_ID)
+            .map_err(|err| Error::from_io_at(err, &self.info.path))?;
+        WiredReport::from_bytes(&bytes)
+            .map_err(|err| Error::Protocol(format!("invalid wired report: {err:?}")))
     }
 
     fn recv_before(&self, deadline: Instant, want_command: Option<u8>) -> Result<Packet, Error> {
@@ -111,14 +140,23 @@ impl Connection {
     }
 
     #[cfg(test)]
-    fn from_file(file: File) -> Self {
+    pub(crate) fn from_file(file: File) -> Self {
+        Self::from_file_with_transport(file, Transport::Dongle)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_file_with_transport(file: File, transport: Transport) -> Self {
+        let (vid, pid) = match transport {
+            Transport::Dongle => (0x3554, 0xfa09),
+            Transport::Wired => (0x258a, 0x010c),
+        };
         Connection {
             file,
             info: DeviceInfo {
                 path: std::path::PathBuf::from("/dev/hidraw-test"),
-                vid: 0x3554,
-                pid: 0xfa09,
-                transport: Transport::Dongle,
+                vid,
+                pid,
+                transport,
                 firmware: None,
             },
         }
