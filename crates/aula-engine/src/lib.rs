@@ -14,7 +14,8 @@
 //! recovery connection always forces a keyframe.
 //!
 //! [`EngineHandle::start`] is the entry point. The handle changes the
-//! effect, parameters and brightness live, reports [`State`],
+//! effect, parameters, brightness and streaming mode live (see
+//! [`StreamingMode`]), reports [`State`],
 //! [`Stats`] and the latest [`DeviceInfo`] (model, firmware, battery;
 //! the battery is polled on connect and every minute while running),
 //! and streams latest-wins [`FrameSnapshot`]s to preview subscribers
@@ -32,4 +33,5 @@ pub use handle::Stats;
 pub use state::Action;
 pub use state::Event;
 pub use state::State;
+pub use state::StreamingMode;
 pub use state::backoff;
