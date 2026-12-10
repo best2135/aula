@@ -22,11 +22,11 @@ use crate::packet::PAYLOAD_LEN;
 use crate::packet::Packet;
 use crate::transfer::packet_count;
 
-/// Dongle write command for the macro buffer (§5.1, `decompiled`).
-/// `packet.rs` does not name `0x03` yet, so packets use
-/// [`Command::Other`] with this byte.
+/// Dongle write command for the macro buffer (§5.1, `decompiled`):
+/// [`Command::SetMacro`].
 pub const MACRO_WRITE_CMD: u8 = 0x03;
-/// Dongle read command for the macro buffer (§6, `decompiled`).
+/// Dongle read command for the macro buffer (§6, `decompiled`):
+/// [`Command::GetMacro`].
 pub const MACRO_READ_CMD: u8 = 0x43;
 /// Dongle upload block size in bytes (§5.1, `decompiled`): the buffer
 /// is cut into 512-byte blocks, sub-mode = block index.
@@ -390,6 +390,12 @@ impl Macro {
         let (mode, count) = self.repeat.hardware_mode_count();
         [0x03, mode, count, buffer_index]
     }
+
+    /// The type-`0x03` key action binding a key to this macro at
+    /// buffer index `buffer_index`.
+    pub fn key_action(&self, buffer_index: u8) -> crate::keymap::KeyAction {
+        crate::keymap::KeyAction::from_bytes(self.matrix_entry(buffer_index))
+    }
 }
 
 fn check_key_usage(usage: u8) -> Result<(), MacroError> {
@@ -667,7 +673,7 @@ pub fn macro_upload_packets(buffer: &[u8]) -> Result<Vec<Packet>, MacroError> {
         let total = packet_count(block.len()) as u8;
         for (i, chunk) in block.chunks(PAYLOAD_LEN).enumerate() {
             out.push(Packet::new(
-                Command::Other(MACRO_WRITE_CMD),
+                Command::SetMacro,
                 total,
                 i as u8,
                 ((block_idx as u8) << 4) | chunk.len() as u8,
@@ -681,7 +687,7 @@ pub fn macro_upload_packets(buffer: &[u8]) -> Result<Vec<Packet>, MacroError> {
 /// The single dongle read request packet (§6, `decompiled`):
 /// cmd `0x43`, total 1, index 0, sub 0, length 0, plus checksum.
 pub fn macro_read_request() -> Packet {
-    Packet::new(Command::Other(MACRO_READ_CMD), 1, 0, 0, &[])
+    Packet::new(Command::GetMacro, 1, 0, 0, &[])
 }
 
 #[cfg(test)]
