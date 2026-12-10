@@ -293,9 +293,6 @@ fn run_play(
     seconds: u64,
     transport: Option<Transport>,
 ) -> Result<(), RunError> {
-    // `aula_engine::Config::transport` will be wired once the parallel
-    // engine branch lands.
-    let _ = transport;
     // Accept `rainbow-wave` as well as the catalog id `rainbow_wave`.
     let id = effect.replace('-', "_");
     let Some(spec) = Effect::spec(&id) else {
@@ -310,6 +307,7 @@ fn run_play(
         effect: (spec.make)(),
         fps,
         gap: Duration::from_millis(gap_ms),
+        transport,
         ..Config::default()
     };
     let handle = EngineHandle::start(config);
