@@ -18,6 +18,41 @@ fn unhex(s: &str) -> Vec<u8> {
 }
 
 #[test]
+fn transport_flag_parses_before_a_subcommand() {
+    let cli = Cli::try_parse_from(["aula", "--transport", "wired", "info"]).unwrap();
+    assert_eq!(cli.transport, "wired");
+    assert_eq!(
+        parse::parse_transport(&cli.transport).unwrap(),
+        Some(Transport::Wired)
+    );
+    assert!(matches!(cli.command, Command::Info));
+}
+
+#[test]
+fn transport_flag_parses_after_a_subcommand() {
+    let cli = Cli::try_parse_from(["aula", "info", "--transport", "dongle"]).unwrap();
+    assert_eq!(cli.transport, "dongle");
+    assert_eq!(
+        parse::parse_transport(&cli.transport).unwrap(),
+        Some(Transport::Dongle)
+    );
+    assert!(matches!(cli.command, Command::Info));
+
+    let cli = Cli::try_parse_from(["aula", "info", "--transport=wired"]).unwrap();
+    assert_eq!(cli.transport, "wired");
+    assert!(matches!(cli.command, Command::Info));
+}
+
+#[test]
+fn transport_flag_defaults_to_auto_and_rejects_unknown_values() {
+    let cli = Cli::try_parse_from(["aula", "info"]).unwrap();
+    assert_eq!(cli.transport, "auto");
+    assert_eq!(parse::parse_transport(&cli.transport).unwrap(), None);
+    assert!(Cli::try_parse_from(["aula", "--transport", "bogus", "info"]).is_err());
+    assert!(Cli::try_parse_from(["aula", "info", "--transport", "bogus"]).is_err());
+}
+
+#[test]
 fn format_settings_prints_named_fields() {
     let mut block = LedBlock::parse(&unhex(LED_HEX)).unwrap();
     let text = format_settings(&block);

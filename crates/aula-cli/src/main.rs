@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use aula_engine::{Config, EngineHandle, Stats};
 use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
-use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
+use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find, find_transport};
 use aula_proto::Effect as FirmwareEffect;
 use aula_proto::{
     ColorTable, F75_ANSI, Keymap, Layer, LedBlock, Model, Packet, Rgb, RgbTable, SleepTimer,
-    Status, model_query, per_key, solid, status_query,
+    Status, per_key, solid, status_query,
 };
 use aula_store::{Profile, ProfileBundle, ProfileId, SCHEMA_VERSION};
 use clap::{Parser, Subcommand};
@@ -28,6 +28,9 @@ const DEFAULT_IDENTIFY_DELAY_MS: u64 = 600;
 #[derive(Parser)]
 #[command(name = "aula", about = "Probe and light an AULA F75/F99 keyboard")]
 struct Cli {
+    /// Transport to use: `auto`, `wired` or `dongle`.
+    #[arg(long, global = true, value_parser = ["auto", "wired", "dongle"], default_value = "auto")]
+    transport: String,
     #[command(subcommand)]
     command: Command,
 }
@@ -162,7 +165,14 @@ impl From<String> for RunError {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command) {
+    let transport = match parse::parse_transport(&cli.transport) {
+        Ok(transport) => transport,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            return ExitCode::from(1);
+        }
+    };
+    match run(cli.command, transport) {
         Ok(()) => ExitCode::from(0),
         Err(RunError::NotFound) => {
             eprintln!("error: no AULA keyboard found");
@@ -196,8 +206,12 @@ fn print_device(device: &DeviceInfo) {
     );
 }
 
-fn open_first() -> Result<Connection, RunError> {
-    let device = find().map_err(RunError::from)?;
+fn open_first(transport: Option<Transport>) -> Result<Connection, RunError> {
+    let device = match transport {
+        Some(t) => find_transport(t),
+        None => find(),
+    }
+    .map_err(RunError::from)?;
     Connection::open(&device).map_err(RunError::from)
 }
 
@@ -272,7 +286,16 @@ fn stats_delta(now: &Stats, before: &Stats) -> Stats {
     }
 }
 
-fn run_play(effect: &str, fps: u32, gap_ms: u64, seconds: u64) -> Result<(), RunError> {
+fn run_play(
+    effect: &str,
+    fps: u32,
+    gap_ms: u64,
+    seconds: u64,
+    transport: Option<Transport>,
+) -> Result<(), RunError> {
+    // `aula_engine::Config::transport` will be wired once the parallel
+    // engine branch lands.
+    let _ = transport;
     // Accept `rainbow-wave` as well as the catalog id `rainbow_wave`.
     let id = effect.replace('-', "_");
     let Some(spec) = Effect::spec(&id) else {
@@ -342,26 +365,34 @@ fn run_play(effect: &str, fps: u32, gap_ms: u64, seconds: u64) -> Result<(), Run
     Ok(())
 }
 
-fn run_identify(delay_ms: u64) -> Result<(), RunError> {
+fn run_identify(delay_ms: u64, transport: Option<Transport>) -> Result<(), RunError> {
     use std::io::Write;
 
-    let conn = open_first()?;
+    let conn = open_first(transport)?;
     print_device(conn.info());
     let white = Rgb::new(255, 255, 255);
     let dim_blue = Rgb::new(0, 0, 64);
     let all_leds: Vec<u8> = F75_ANSI.keys.iter().map(|key| key.led).collect();
     for key in F75_ANSI.keys {
-        let others: Vec<u8> = all_leds
-            .iter()
-            .copied()
-            .filter(|&led| led != key.led)
-            .collect();
-        let packets = per_key([
-            (white, std::slice::from_ref(&key.led)),
-            (dim_blue, others.as_slice()),
-        ]);
-        for packet in &packets {
-            conn.send(packet).map_err(RunError::from)?;
+        match conn.info().transport {
+            Transport::Wired => {
+                let frame = parse::identify_frame(key.led, white, dim_blue);
+                conn.send_direct_frame(&frame).map_err(RunError::from)?;
+            }
+            Transport::Dongle => {
+                let others: Vec<u8> = all_leds
+                    .iter()
+                    .copied()
+                    .filter(|&led| led != key.led)
+                    .collect();
+                let packets = per_key([
+                    (white, std::slice::from_ref(&key.led)),
+                    (dim_blue, others.as_slice()),
+                ]);
+                for packet in &packets {
+                    conn.send(packet).map_err(RunError::from)?;
+                }
+            }
         }
         println!("{}", parse::key_name(key.id));
         let _ = std::io::stdout().flush();
@@ -424,17 +455,17 @@ fn format_settings(block: &LedBlock) -> String {
 /// Reads the LED settings block (GET 0x44) via `aula-hid` and
 /// prints its named fields. Read-only: this never sends the 0x04
 /// SET command.
-fn run_settings() -> Result<(), RunError> {
-    let conn = open_first()?;
+fn run_settings(transport: Option<Transport>) -> Result<(), RunError> {
+    let conn = open_first(transport)?;
     print_device(conn.info());
     let block = conn.read_led_block().map_err(RunError::from)?;
     print!("{}", format_settings(&block));
     Ok(())
 }
 
-fn run_keymap(layer_name: &str) -> Result<(), RunError> {
+fn run_keymap(layer_name: &str, transport: Option<Transport>) -> Result<(), RunError> {
     let layer = parse::parse_layer(layer_name).map_err(RunError::from)?;
-    let conn = open_first()?;
+    let conn = open_first(transport)?;
     print_device(conn.info());
     let keymap = conn.read_keymap(layer).map_err(RunError::from)?;
     println!("layer {layer_name} ({} entries)", keymap.entries.len());
@@ -446,9 +477,9 @@ fn run_keymap(layer_name: &str) -> Result<(), RunError> {
 
 /// Prints one per-key color table group (read-only: only the
 /// get-colors request is sent).
-fn run_colors(group: u8, all: bool) -> Result<(), RunError> {
+fn run_colors(group: u8, all: bool, transport: Option<Transport>) -> Result<(), RunError> {
     let group = parse::validate_color_group(group).map_err(RunError::from)?;
-    let conn = open_first()?;
+    let conn = open_first(transport)?;
     print_device(conn.info());
     let table = conn.read_color_table(group).map_err(RunError::from)?;
     for line in parse::format_colors(&table, all) {
@@ -459,8 +490,8 @@ fn run_colors(group: u8, all: bool) -> Result<(), RunError> {
 
 /// Prints the RGB palette table (read-only: only the
 /// get-RGB-table request is sent).
-fn run_palette() -> Result<(), RunError> {
-    let conn = open_first()?;
+fn run_palette(transport: Option<Transport>) -> Result<(), RunError> {
+    let conn = open_first(transport)?;
     print_device(conn.info());
     let table = conn.read_rgb_table().map_err(RunError::from)?;
     for line in parse::format_palette(&table) {
@@ -503,8 +534,12 @@ fn build_dump_bundle_json(
 
 /// Reads every device block (read-only: only get requests are
 /// sent) and prints or writes the profile bundle JSON.
-fn run_dump(name: Option<String>, out: Option<PathBuf>) -> Result<(), RunError> {
-    let conn = open_first()?;
+fn run_dump(
+    name: Option<String>,
+    out: Option<PathBuf>,
+    transport: Option<Transport>,
+) -> Result<(), RunError> {
+    let conn = open_first(transport)?;
     print_device(conn.info());
     let led_block = conn.read_led_block().map_err(RunError::from)?;
     let normal_layer = conn.read_keymap(Layer::Normal).map_err(RunError::from)?;
@@ -532,33 +567,33 @@ fn run_dump(name: Option<String>, out: Option<PathBuf>) -> Result<(), RunError> 
     Ok(())
 }
 
-fn run_info() -> Result<(), RunError> {
-    let conn = open_first()?;
+fn run_info(transport: Option<Transport>) -> Result<(), RunError> {
+    let conn = open_first(transport)?;
     print_device(conn.info());
-    let reply = conn
-        .request(&model_query(), PROBE_TIMEOUT)
-        .map_err(RunError::from)?;
-    let model = match Model::from_reply(&reply) {
-        Some(Model::F75) => "F75".to_string(),
-        Some(Model::F99) => "F99".to_string(),
-        Some(Model::Unknown(id)) => format!("unknown model 0x{id:02x}"),
-        None => format!("unexpected reply: {reply:?}"),
+    let model = match conn.read_model().map_err(RunError::from)? {
+        Model::F75 => "F75".to_string(),
+        Model::F99 => "F99".to_string(),
+        Model::Unknown(id) => format!("unknown model 0x{id:02x}"),
     };
     println!("model: {model}");
     match conn.info().firmware {
         Some(firmware) => println!("firmware: {firmware}"),
         None => println!("firmware: unknown"),
     }
-    // Battery is best-effort: an asleep keyboard may not answer,
-    // which shows as unknown rather than failing the whole report.
-    let battery = match conn.request(&status_query(), PROBE_TIMEOUT) {
-        Ok(reply) => Status::from_packet(&reply).map(|status| status.battery_percent),
-        Err(Error::Timeout) => None,
-        Err(err) => return Err(RunError::from(err)),
-    };
-    match battery {
-        Some(percent) => println!("battery: {percent}%"),
-        None => println!("battery: unknown"),
+    if conn.info().transport == Transport::Wired {
+        println!("battery: n/a (wired)");
+    } else {
+        // Battery is best-effort: an asleep keyboard may not answer,
+        // which shows as unknown rather than failing the whole report.
+        let battery = match conn.request(&status_query(), PROBE_TIMEOUT) {
+            Ok(reply) => Status::from_packet(&reply).map(|status| status.battery_percent),
+            Err(Error::Timeout) => None,
+            Err(err) => return Err(RunError::from(err)),
+        };
+        match battery {
+            Some(percent) => println!("battery: {percent}%"),
+            None => println!("battery: unknown"),
+        }
     }
     Ok(())
 }
@@ -566,7 +601,7 @@ fn run_info() -> Result<(), RunError> {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
-fn run(command: Command) -> Result<(), RunError> {
+fn run(command: Command, transport: Option<Transport>) -> Result<(), RunError> {
     match command {
         Command::List => {
             let devices = discover().map_err(RunError::from)?;
@@ -578,27 +613,31 @@ fn run(command: Command) -> Result<(), RunError> {
             }
             Ok(())
         }
-        Command::Keymap { layer } => run_keymap(&layer),
+        Command::Keymap { layer } => run_keymap(&layer, transport),
         Command::Probe => {
-            let conn = open_first()?;
+            let conn = open_first(transport)?;
             print_device(conn.info());
-            let reply = conn
-                .request(&model_query(), PROBE_TIMEOUT)
-                .map_err(RunError::from)?;
-            match Model::from_reply(&reply) {
-                Some(Model::F75) => println!("F75"),
-                Some(Model::F99) => println!("F99"),
-                Some(Model::Unknown(id)) => println!("unknown model 0x{id:02x}"),
-                None => println!("unexpected reply: {reply:?}"),
+            match conn.read_model().map_err(RunError::from)? {
+                Model::F75 => println!("F75"),
+                Model::F99 => println!("F99"),
+                Model::Unknown(id) => println!("unknown model 0x{id:02x}"),
             }
             Ok(())
         }
-        Command::Info => run_info(),
+        Command::Info => run_info(transport),
         Command::Color { rgb } => {
             let color = parse::parse_rgb(&rgb).map_err(RunError::from)?;
-            let conn = open_first()?;
+            let conn = open_first(transport)?;
             print_device(conn.info());
-            send_and_observe(&conn, &solid(color))
+            match conn.info().transport {
+                Transport::Wired => {
+                    let frame = parse::solid_frame(color);
+                    conn.send_direct_frame(&frame).map_err(RunError::from)?;
+                    println!("sent wired direct frame");
+                    Ok(())
+                }
+                Transport::Dongle => send_and_observe(&conn, &solid(color)),
+            }
         }
         Command::Keys { rgb, keys, led } => {
             if keys.is_empty() && led.is_empty() {
@@ -618,25 +657,49 @@ fn run(command: Command) -> Result<(), RunError> {
                 leds.push(key.led);
             }
             leds.extend(led.iter().copied());
-            let conn = open_first()?;
+            let conn = open_first(transport)?;
             print_device(conn.info());
-            let packets = per_key([(color, leds.as_slice())]);
-            for packet in &packets {
-                conn.send(packet).map_err(RunError::from)?;
-                println!("sent: {packet:?}");
+            match conn.info().transport {
+                Transport::Wired => {
+                    let frame = parse::keys_frame(color, &leds);
+                    conn.send_direct_frame(&frame).map_err(RunError::from)?;
+                    println!("sent wired direct frame");
+                    Ok(())
+                }
+                Transport::Dongle => {
+                    let packets = per_key([(color, leds.as_slice())]);
+                    for packet in &packets {
+                        conn.send(packet).map_err(RunError::from)?;
+                        println!("sent: {packet:?}");
+                    }
+                    observe_reply(&conn)
+                }
             }
-            observe_reply(&conn)
         }
-        Command::Identify { delay_ms } => run_identify(delay_ms),
+        Command::Identify { delay_ms } => run_identify(delay_ms, transport),
         Command::Off => {
-            let conn = open_first()?;
+            let conn = open_first(transport)?;
             print_device(conn.info());
-            send_and_observe(&conn, &solid(Rgb::new(0, 0, 0)))
+            match conn.info().transport {
+                Transport::Wired => {
+                    let frame = parse::solid_frame(Rgb::new(0, 0, 0));
+                    conn.send_direct_frame(&frame).map_err(RunError::from)?;
+                    println!("sent wired direct frame");
+                    Ok(())
+                }
+                Transport::Dongle => send_and_observe(&conn, &solid(Rgb::new(0, 0, 0))),
+            }
         }
         Command::Raw { hex } => {
             let bytes = parse::parse_hex_bytes(&hex).map_err(RunError::from)?;
             let packet = parse::validate_raw(&bytes).map_err(RunError::from)?;
-            let conn = open_first()?;
+            let conn = open_first(transport)?;
+            if conn.info().transport == Transport::Wired {
+                return Err(RunError::Message(
+                    "raw 20-byte packets are only supported on the 2.4G dongle; use --transport dongle"
+                        .to_string(),
+                ));
+            }
             print_device(conn.info());
             send_and_observe(&conn, &packet)
         }
@@ -645,12 +708,12 @@ fn run(command: Command) -> Result<(), RunError> {
             fps,
             gap_ms,
             seconds,
-        } => run_play(&effect, fps, gap_ms, seconds),
+        } => run_play(&effect, fps, gap_ms, seconds, transport),
         Command::Effects => run_effects(),
-        Command::Settings => run_settings(),
-        Command::Colors { group, all } => run_colors(group, all),
-        Command::Palette => run_palette(),
-        Command::Dump { name, out } => run_dump(name, out),
+        Command::Settings => run_settings(transport),
+        Command::Colors { group, all } => run_colors(group, all, transport),
+        Command::Palette => run_palette(transport),
+        Command::Dump { name, out } => run_dump(name, out, transport),
         Command::Profile { dir, command } => profiles::run(dir, command).map_err(RunError::from),
     }
 }
