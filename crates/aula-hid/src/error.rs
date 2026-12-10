@@ -2,7 +2,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use aula_proto::ParseError;
+use aula_proto::{ParseError, TransferError};
 
 use crate::device::Transport;
 
@@ -21,6 +21,11 @@ pub enum Error {
     Io(io::Error),
     /// Bytes from the device did not parse as a valid packet.
     Parse(ParseError),
+    /// A multi-packet read or write exhausted its retries.
+    Transfer(TransferError),
+    /// Bytes from the device parsed as packets but did not decode as
+    /// the typed block the caller asked for.
+    Protocol(String),
 }
 
 impl Error {
@@ -63,6 +68,17 @@ impl fmt::Display for Error {
             }
             Error::Io(err) => write!(f, "I/O error: {err}"),
             Error::Parse(err) => write!(f, "invalid packet from the keyboard: {err:?}"),
+            Error::Transfer(TransferError::ReadFailed { command, sub }) => write!(
+                f,
+                "read of command 0x{command:02x} sub-mode {sub} failed after retries"
+            ),
+            Error::Transfer(TransferError::WriteFailed { command, index }) => write!(
+                f,
+                "write of command 0x{command:02x} packet {index} failed after retries"
+            ),
+            Error::Protocol(message) => {
+                write!(f, "invalid data from the keyboard: {message}")
+            }
         }
     }
 }
@@ -85,5 +101,11 @@ impl From<io::Error> for Error {
 impl From<ParseError> for Error {
     fn from(err: ParseError) -> Self {
         Error::Parse(err)
+    }
+}
+
+impl From<TransferError> for Error {
+    fn from(err: TransferError) -> Self {
+        Error::Transfer(err)
     }
 }
