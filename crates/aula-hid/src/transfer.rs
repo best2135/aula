@@ -1,12 +1,13 @@
 use std::time::{Duration, Instant};
 
 use aula_proto::{
-    ColorTable, Command, Keymap, Layer, LedBlock, MACRO_BLOCK_SIZE, MACRO_BUFFER_SIZE,
+    ColorTable, Command, Frame, Keymap, Layer, LedBlock, MACRO_BLOCK_SIZE, MACRO_BUFFER_SIZE,
     MACRO_READ_CMD, MACRO_WRITE_CMD, Model, Online, Packet, ReadEffect, ReadEvent, ReadState,
     RgbTable, Status, WriteEffect, WriteEvent, WriteState, model_query, read_step, write_step,
 };
 
 use crate::connection::Connection;
+use crate::device::Transport;
 use crate::error::Error;
 
 /// Default wait for one packet reply before the transfer step retries.
@@ -389,90 +390,180 @@ impl Connection {
 
     /// Reads the keyboard model (F75, F99 or unknown ID).
     pub fn read_model(&self) -> Result<Model, Error> {
-        read_model_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_model_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::read_model_with(self),
+        }
     }
 
-    /// Reads whether the keyboard reports itself awake.
+    /// Reads whether the keyboard reports itself awake. A wired
+    /// keyboard has no online reply; a successful read over the
+    /// feature report path means it is awake.
     pub fn read_online(&self) -> Result<Online, Error> {
-        read_online_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_online_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => Ok(Online::Awake),
+        }
     }
 
     /// Reads the status reply (battery percent and second byte).
+    /// Unsupported over the wired transport.
     pub fn read_status(&self) -> Result<Status, Error> {
-        read_status_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_status_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => Err(Error::UnsupportedTransport(Transport::Wired)),
+        }
     }
 
     /// Reads the 128-byte LED settings block.
     pub fn read_led_block(&self) -> Result<LedBlock, Error> {
-        read_led_block_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_led_block_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::read_led_block_with(self),
+        }
     }
 
     /// Reads one keymap layer (normal or Fn).
     pub fn read_keymap(&self, layer: Layer) -> Result<Keymap, Error> {
-        read_keymap_with(self, layer, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_keymap_with(self, layer, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::read_keymap_with(self, layer),
+        }
     }
 
     /// Reads one per-key color table group (`group` is the sub-mode).
     pub fn read_color_table(&self, group: u8) -> Result<ColorTable, Error> {
-        read_color_table_with(self, group, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_color_table_with(self, group, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::read_color_table_with(self, group),
+        }
     }
 
     /// Reads the RGB palette table.
     pub fn read_rgb_table(&self) -> Result<RgbTable, Error> {
-        read_rgb_table_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                read_rgb_table_with(self, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::read_rgb_table_with(self),
+        }
     }
 
     /// Reads one raw 512-byte macro buffer block by index.
     pub fn read_macro_block(&self, block_index: u8) -> Result<Vec<u8>, Error> {
-        read_macro_block_with(
-            self,
-            block_index,
-            DEFAULT_PACKET_TIMEOUT,
-            DEFAULT_OVERALL_TIMEOUT,
-        )
+        match self.info().transport {
+            Transport::Dongle => read_macro_block_with(
+                self,
+                block_index,
+                DEFAULT_PACKET_TIMEOUT,
+                DEFAULT_OVERALL_TIMEOUT,
+            ),
+            Transport::Wired => crate::wired::read_macro_block_with(self, block_index),
+        }
+    }
+
+    /// Reads the whole 4096-byte macro buffer: all 8 pages over the
+    /// wired transport, or the 8 blocks in order over the dongle.
+    pub fn read_macro_buffer(&self) -> Result<Vec<u8>, Error> {
+        match self.info().transport {
+            Transport::Dongle => {
+                let mut buffer = Vec::with_capacity(MACRO_BUFFER_SIZE);
+                for index in 0..(MACRO_BUFFER_SIZE / MACRO_BLOCK_SIZE) {
+                    let block = u8::try_from(index).map_err(|_| {
+                        Error::Protocol(format!("macro block index too large: {index}"))
+                    })?;
+                    buffer.extend(self.read_macro_block(block)?);
+                }
+                Ok(buffer)
+            }
+            Transport::Wired => crate::wired::read_macro_buffer_with(self),
+        }
     }
 
     /// Writes the 128-byte LED settings block.
     pub fn write_led_block(&self, block: &LedBlock) -> Result<(), Error> {
-        write_led_block_with(self, block, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                write_led_block_with(self, block, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::write_led_block_with(self, block),
+        }
     }
 
     /// Writes one keymap layer (normal or Fn).
     pub fn write_keymap(&self, layer: Layer, keymap: &Keymap) -> Result<(), Error> {
-        write_keymap_with(
-            self,
-            layer,
-            keymap,
-            DEFAULT_PACKET_TIMEOUT,
-            DEFAULT_OVERALL_TIMEOUT,
-        )
+        match self.info().transport {
+            Transport::Dongle => write_keymap_with(
+                self,
+                layer,
+                keymap,
+                DEFAULT_PACKET_TIMEOUT,
+                DEFAULT_OVERALL_TIMEOUT,
+            ),
+            Transport::Wired => crate::wired::write_keymap_with(self, layer, keymap),
+        }
     }
 
     /// Writes one per-key color table group (`group` is the sub-mode).
     pub fn write_color_table(&self, group: u8, colors: &ColorTable) -> Result<(), Error> {
-        write_color_table_with(
-            self,
-            group,
-            colors,
-            DEFAULT_PACKET_TIMEOUT,
-            DEFAULT_OVERALL_TIMEOUT,
-        )
+        match self.info().transport {
+            Transport::Dongle => write_color_table_with(
+                self,
+                group,
+                colors,
+                DEFAULT_PACKET_TIMEOUT,
+                DEFAULT_OVERALL_TIMEOUT,
+            ),
+            Transport::Wired => crate::wired::write_color_table_with(self, group, colors),
+        }
     }
 
     /// Writes the RGB palette table.
     pub fn write_rgb_table(&self, table: &RgbTable) -> Result<(), Error> {
-        write_rgb_table_with(self, table, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+        match self.info().transport {
+            Transport::Dongle => {
+                write_rgb_table_with(self, table, DEFAULT_PACKET_TIMEOUT, DEFAULT_OVERALL_TIMEOUT)
+            }
+            Transport::Wired => crate::wired::write_rgb_table_with(self, table),
+        }
     }
 
     /// Writes the whole macro buffer as 512-byte blocks, sub-mode =
     /// block index. Rejects buffers over [`MACRO_BUFFER_SIZE`].
     pub fn write_macro_buffer(&self, buffer: &[u8]) -> Result<(), Error> {
-        write_macro_buffer_with(
-            self,
-            buffer,
-            DEFAULT_PACKET_TIMEOUT,
-            DEFAULT_OVERALL_TIMEOUT,
-        )
+        match self.info().transport {
+            Transport::Dongle => write_macro_buffer_with(
+                self,
+                buffer,
+                DEFAULT_PACKET_TIMEOUT,
+                DEFAULT_OVERALL_TIMEOUT,
+            ),
+            Transport::Wired => crate::wired::write_macro_buffer_with(self, buffer),
+        }
+    }
+
+    /// Sends one direct-mode lighting frame. Wired transport only:
+    /// the frame's first [`MATRIX_ENTRIES`] slots go out as one
+    /// `0x08` feature report. The dongle has no direct frame.
+    ///
+    /// [`MATRIX_ENTRIES`]: aula_proto::MATRIX_ENTRIES
+    pub fn send_direct_frame(&self, frame: &Frame) -> Result<(), Error> {
+        match self.info().transport {
+            Transport::Dongle => Err(Error::UnsupportedTransport(Transport::Dongle)),
+            Transport::Wired => crate::wired::send_direct_frame_with(self, frame),
+        }
     }
 }
 

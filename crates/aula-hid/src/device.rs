@@ -11,7 +11,7 @@ pub enum Transport {
     /// 2.4G dongle: USB `3554:fa09`, interface 1, usage page `0xFF02`.
     Dongle,
     /// Wired USB: `258a:010c`, interface 1, usage page `0xFF00`.
-    /// Discovery only; packet I/O is not implemented (see `Connection`).
+    /// Carries 520-byte feature reports (see `Connection`).
     Wired,
 }
 
@@ -125,15 +125,32 @@ pub(crate) fn discover_at(root: &Path) -> Result<Vec<DeviceInfo>, Error> {
     Ok(devices)
 }
 
-/// The first discovered device, preferring the dongle over wired.
+/// The first discovered device, preferring wired over the dongle.
+///
+/// A wired F75 only enumerates when plugged in and switched to
+/// wired mode, whereas the dongle stays plugged in permanently, so
+/// when both are present the wired keyboard is the connected one.
 pub fn find() -> Result<DeviceInfo, Error> {
     let devices = discover()?;
+    preferred(&devices).ok_or(Error::NotFound)
+}
+
+/// The first discovered device on `transport`.
+pub fn find_transport(transport: Transport) -> Result<DeviceInfo, Error> {
+    let devices = discover()?;
+    pick_transport(&devices, transport).ok_or(Error::NotFound)
+}
+
+fn preferred(devices: &[DeviceInfo]) -> Option<DeviceInfo> {
     devices
         .iter()
-        .find(|d| d.transport == Transport::Dongle)
+        .find(|d| d.transport == Transport::Wired)
         .or_else(|| devices.first())
         .cloned()
-        .ok_or(Error::NotFound)
+}
+
+fn pick_transport(devices: &[DeviceInfo], transport: Transport) -> Option<DeviceInfo> {
+    devices.iter().find(|d| d.transport == transport).cloned()
 }
 
 /// Reads the `bcdDevice` of the USB device above a hidraw node.

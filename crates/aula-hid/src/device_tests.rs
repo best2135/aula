@@ -114,6 +114,47 @@ fn discovery_carries_firmware_from_parent_usb_device() {
     assert_eq!(found[0].firmware, FirmwareVersion::from_sysfs_str("3001"));
 }
 
+fn info(transport: Transport, node: &str) -> DeviceInfo {
+    let (vid, pid) = match transport {
+        Transport::Dongle => (0x3554, 0xfa09),
+        Transport::Wired => (0x258a, 0x010c),
+    };
+    DeviceInfo {
+        path: PathBuf::from(format!("/dev/{node}")),
+        vid,
+        pid,
+        transport,
+        firmware: None,
+    }
+}
+
+#[test]
+fn find_prefers_wired_over_dongle() {
+    // find() prefers wired: a wired F75 only enumerates when plugged
+    // in and switched to wired mode, unlike the always-plugged dongle.
+    let dongle = info(Transport::Dongle, "hidraw5");
+    let wired = info(Transport::Wired, "hidraw9");
+    assert_eq!(
+        preferred(&[dongle.clone(), wired.clone()]),
+        Some(wired.clone())
+    );
+    assert_eq!(preferred(&[wired.clone(), dongle]), Some(wired));
+}
+
+#[test]
+fn find_transport_picks_the_requested_transport() {
+    let dongle = info(Transport::Dongle, "hidraw5");
+    let wired = info(Transport::Wired, "hidraw9");
+    let devices = [dongle.clone(), wired.clone()];
+    assert_eq!(pick_transport(&devices, Transport::Dongle), Some(dongle));
+    assert_eq!(pick_transport(&devices, Transport::Wired), Some(wired));
+    assert_eq!(
+        pick_transport(&[info(Transport::Dongle, "hidraw5")], Transport::Wired),
+        None
+    );
+    assert_eq!(preferred(&[]), None);
+}
+
 #[test]
 fn missing_sysfs_root_is_empty_not_error() {
     let missing = std::env::temp_dir().join(format!("aula-hid-nope-{}", std::process::id()));
