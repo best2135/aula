@@ -22,10 +22,19 @@
 //! access to the F75's input nodes only.
 
 mod key;
+mod recorder;
 mod source;
 
 pub use key::KeyEvent;
 pub use key::usage_for_evdev_code;
+pub use recorder::DEFAULT_MAX_DELAY_MS;
+pub use recorder::DelayMode;
+pub use recorder::RecordedStep;
+pub use recorder::RecorderConfig;
+pub use recorder::RecorderEffect;
+pub use recorder::RecorderEvent;
+pub use recorder::RecorderState;
+pub use recorder::step;
 pub use source::DEVICES;
 pub use source::Error;
 pub use source::InputSource;
