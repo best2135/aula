@@ -73,16 +73,21 @@ pub(crate) enum Cmd {
 
 /// The latest known facts about the connected keyboard, for a
 /// Device screen. Every field starts unknown and is filled in as the
-/// loop learns it: firmware from sysfs at connect, model and battery
-/// from the first `0x4a` poll after connecting.
+/// loop learns it: firmware from sysfs at connect, model from the
+/// first poll after connecting (on both transports), and battery
+/// from the first `0x4a` poll after connecting (dongle only).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeviceInfo {
-    /// Keyboard model (`0x05` reply), once read.
+    /// Keyboard model, once read. Works on both the dongle and the
+    /// wired transport.
     pub model: Option<Model>,
-    /// USB `bcdDevice` of the dongle, once discovered.
+    /// USB `bcdDevice` of the device, once discovered.
     pub firmware: Option<FirmwareVersion>,
-    /// Battery percent (`0x4a` reply byte 0), once polled.
+    /// Battery percent (`0x4a` reply byte 0), once polled. Always
+    /// `None` on the wired transport, which has no battery report.
     pub battery: Option<u8>,
+    /// Transport the keyboard was reached over, once connected.
+    pub transport: Option<aula_hid::Transport>,
 }
 
 /// Everything the handle and the loop thread share.
@@ -148,6 +153,10 @@ pub struct Config {
     /// renders and publishes frames, but opens nothing and sends
     /// nothing: preview-only mode for the on-screen keyboard.
     pub connect: bool,
+    /// Which transport to open. `None` means `aula_hid::find()`,
+    /// which prefers wired; `Some(t)` uses
+    /// `aula_hid::find_transport(t)`.
+    pub transport: Option<aula_hid::Transport>,
     /// Allow config writes to the device (keymap, LED block, color
     /// and RGB tables, macro buffer). Defaults to false: write
     /// operations are rejected before the device is touched, while
@@ -181,6 +190,7 @@ impl Default for Config {
             // See "Throughput" in docs/protocol/wireless.md.
             gap: std::time::Duration::ZERO,
             connect: true,
+            transport: None,
             writes_enabled: false,
             input: true,
             audio: true,
@@ -356,6 +366,11 @@ impl EngineHandle {
     /// Read the keyboard's RGB palette table on the loop thread.
     pub fn read_rgb_table(&self) -> mpsc::Receiver<Result<RgbTable, DeviceOpError>> {
         self.send_config(|reply| ConfigReq::ReadRgbTable { reply })
+    }
+
+    /// Read the keyboard's whole macro buffer on the loop thread.
+    pub fn read_macro_buffer(&self) -> mpsc::Receiver<Result<Vec<u8>, DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::ReadMacroBuffer { reply })
     }
 
     /// Write the LED settings block on the loop thread. Rejected

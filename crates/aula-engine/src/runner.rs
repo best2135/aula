@@ -17,21 +17,21 @@ use aula_fx::Engine as FxEngine;
 use aula_fx::Event as FxEvent;
 use aula_fx::KeyPos;
 use aula_hid::Connection;
+use aula_hid::Transport;
 use aula_input::InputSource;
 use aula_proto::F75_ANSI;
 use aula_proto::Frame;
-use aula_proto::Model;
 use aula_proto::PlanKind;
 use aula_proto::Planner;
 use aula_proto::Rgb;
 use aula_proto::Status;
-use aula_proto::model_query;
 use aula_proto::status_query;
 
 use crate::config_rpc::TimedKeyEvent;
 use crate::config_rpc::execute_config_req;
 use crate::handle::Cmd;
 use crate::handle::Config;
+use crate::handle::DeviceInfo;
 use crate::handle::FrameSnapshot;
 use crate::handle::Shared;
 use crate::state::Action;
@@ -225,12 +225,26 @@ impl Runner {
             // Preview-only mode: pretend the wire is always up.
             return Event::Connected { now };
         }
-        let opened = aula_hid::find().and_then(|info| Connection::open(&info));
+        let found = match self.config.transport {
+            Some(t) => aula_hid::find_transport(t),
+            None => aula_hid::find(),
+        };
+        let opened = found.and_then(|info| Connection::open(&info));
         match opened {
             Ok(conn) => {
-                // Firmware is host-side (sysfs bcdDevice), so it is
-                // known the moment discovery returns the node.
-                self.lock_shared().device_info.firmware = conn.info().firmware;
+                let transport = conn.info().transport;
+                let firmware = conn.info().firmware;
+                {
+                    let mut shared = self.lock_shared();
+                    if shared.device_info.transport != Some(transport) {
+                        shared.device_info = DeviceInfo::default();
+                    }
+                    shared.device_info.transport = Some(transport);
+                    shared.device_info.firmware = firmware;
+                    if transport == Transport::Wired {
+                        shared.device_info.battery = None;
+                    }
+                }
                 self.conn = Some(conn);
                 Event::Connected { now }
             }
@@ -239,7 +253,8 @@ impl Runner {
     }
 
     /// The `PollBattery` action: refresh the battery from a `0x4a`
-    /// reply, and the model from a `0x05` reply until that is known.
+    /// reply (dongle only), and the model until that is known
+    /// (`read_model` works on both transports).
     /// Best-effort by design: a timeout or an unparsable reply keeps
     /// the last known values and leaves the machine alone (a keyboard
     /// asleep at poll time is not a link failure; the next frame send
@@ -252,12 +267,12 @@ impl Runner {
             return;
         };
         if self.lock_shared().device_info.model.is_none()
-            && let Ok(reply) = conn.request(&model_query(), DEVICE_INFO_TIMEOUT)
-            && let Some(model) = Model::from_reply(&reply)
+            && let Ok(model) = conn.read_model()
         {
             self.lock_shared().device_info.model = Some(model);
         }
-        if let Ok(reply) = conn.request(&status_query(), DEVICE_INFO_TIMEOUT)
+        if conn.info().transport == Transport::Dongle
+            && let Ok(reply) = conn.request(&status_query(), DEVICE_INFO_TIMEOUT)
             && let Some(status) = Status::from_packet(&reply)
         {
             self.lock_shared().device_info.battery = Some(status.battery_percent);
@@ -290,6 +305,38 @@ impl Runner {
         Ok(())
     }
 
+    /// Send one planned frame over the connected transport. The
+    /// planner's 900 ms keyframe interval keeps wired `0x08` direct
+    /// mode alive before its 1 s timeout while skipping unchanged
+    /// frames in between.
+    fn send_frame(&mut self, frame: &Frame, plan: &aula_proto::Plan) -> Result<(), ()> {
+        if plan.kind == PlanKind::Nothing || !self.config.connect {
+            return Ok(());
+        }
+        let Some(transport) = self.conn.as_ref().map(|conn| conn.info().transport) else {
+            return Err(());
+        };
+        match transport {
+            Transport::Dongle => self.send_plan(&plan.packets),
+            Transport::Wired => {
+                let Some(conn) = &self.conn else {
+                    return Err(());
+                };
+                match conn.send_direct_frame(frame) {
+                    Ok(()) => {
+                        self.lock_shared().stats.packets_sent += 1;
+                        Ok(())
+                    }
+                    Err(_) => {
+                        self.lock_shared().stats.send_errors += 1;
+                        self.conn = None;
+                        Err(())
+                    }
+                }
+            }
+        }
+    }
+
     /// Execute actions, feeding outcomes back through `step` until the
     /// queue drains. Returns true when the loop should exit.
     fn execute(&mut self, mut machine: Machine, actions: Vec<Action>) -> (Machine, bool) {
@@ -315,7 +362,7 @@ impl Runner {
                     }
                     let plan = self.planner.plan(&frame, now);
                     self.count_plan(plan.kind);
-                    if self.send_plan(&plan.packets).is_err() {
+                    if self.send_frame(&frame, &plan).is_err() {
                         let (next, effects) = step(machine, Event::SendFailed { now: self.now() });
                         machine = next;
                         self.set_state(machine);

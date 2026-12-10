@@ -111,6 +111,7 @@ pub(crate) trait ConfigIo {
     fn read_keymap(&self, layer: Layer) -> Result<Keymap, aula_hid::Error>;
     fn read_color_table(&self, group: u8) -> Result<ColorTable, aula_hid::Error>;
     fn read_rgb_table(&self) -> Result<RgbTable, aula_hid::Error>;
+    fn read_macro_buffer(&self) -> Result<Vec<u8>, aula_hid::Error>;
     fn write_led_block(&self, block: &LedBlock) -> Result<(), aula_hid::Error>;
     fn write_keymap(&self, layer: Layer, keymap: &Keymap) -> Result<(), aula_hid::Error>;
     fn write_color_table(&self, group: u8, colors: &ColorTable) -> Result<(), aula_hid::Error>;
@@ -133,6 +134,10 @@ impl ConfigIo for aula_hid::Connection {
 
     fn read_rgb_table(&self) -> Result<RgbTable, aula_hid::Error> {
         self.read_rgb_table()
+    }
+
+    fn read_macro_buffer(&self) -> Result<Vec<u8>, aula_hid::Error> {
+        self.read_macro_buffer()
     }
 
     fn write_led_block(&self, block: &LedBlock) -> Result<(), aula_hid::Error> {
@@ -175,6 +180,9 @@ pub(crate) enum ConfigReq {
     },
     ReadRgbTable {
         reply: mpsc::SyncSender<Result<RgbTable, DeviceOpError>>,
+    },
+    ReadMacroBuffer {
+        reply: mpsc::SyncSender<Result<Vec<u8>, DeviceOpError>>,
     },
     WriteLedBlock {
         block: LedBlock,
@@ -261,6 +269,9 @@ impl ConfigReq {
                 let _ = reply.send(Err(err));
             }
             ConfigReq::ReadRgbTable { reply } => {
+                let _ = reply.send(Err(err));
+            }
+            ConfigReq::ReadMacroBuffer { reply } => {
                 let _ = reply.send(Err(err));
             }
             ConfigReq::WriteLedBlock { reply, .. } => {
@@ -356,6 +367,10 @@ pub(crate) fn execute_config_req<T: ConfigIo>(
         }
         ConfigReq::ReadRgbTable { reply } => {
             let _ = reply.send(io.read_rgb_table().map_err(DeviceOpError::from));
+            false
+        }
+        ConfigReq::ReadMacroBuffer { reply } => {
+            let _ = reply.send(io.read_macro_buffer().map_err(DeviceOpError::from));
             false
         }
         ConfigReq::WriteLedBlock { block, reply } => {

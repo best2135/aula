@@ -29,6 +29,7 @@ struct MockConfigIo {
     fn_layer: Keymap,
     colors: ColorTable,
     palette: RgbTable,
+    macro_buffer: Vec<u8>,
     fail: bool,
     calls: RefCell<Vec<String>>,
     written_led: RefCell<Option<LedBlock>>,
@@ -47,6 +48,7 @@ impl MockConfigIo {
             fn_layer: f75_default_fn_layer(),
             colors: f75_default_color_table(),
             palette: f75_default_rgb_table(),
+            macro_buffer: vec![4, 5, 6, 7],
             fail: false,
             calls: RefCell::new(Vec::new()),
             written_led: RefCell::new(None),
@@ -105,6 +107,11 @@ impl ConfigIo for MockConfigIo {
     fn read_rgb_table(&self) -> Result<RgbTable, aula_hid::Error> {
         self.log("read_rgb_table".to_owned());
         self.outcome(self.palette)
+    }
+
+    fn read_macro_buffer(&self) -> Result<Vec<u8>, aula_hid::Error> {
+        self.log("read_macro_buffer".to_owned());
+        self.outcome(self.macro_buffer.clone())
     }
 
     fn write_led_block(&self, block: &LedBlock) -> Result<(), aula_hid::Error> {
@@ -327,6 +334,66 @@ fn read_rgb_table_returns_mock_value() {
     );
     assert_eq!(rx.recv().unwrap().unwrap(), mock.palette);
     assert_eq!(mock.calls(), ["read_rgb_table"]);
+}
+
+#[test]
+fn read_macro_buffer_returns_mock_bytes_and_is_not_a_write() {
+    let mock = MockConfigIo::new();
+    let (tx, rx) = mpsc::sync_channel(1);
+    // Writes disabled: a read still works and forces no keyframe.
+    let applied = execute_config_req(
+        ConfigReq::ReadMacroBuffer { reply: tx },
+        true,
+        false,
+        Some(&mock),
+    );
+    assert!(!applied);
+    assert_eq!(rx.recv().unwrap().unwrap(), mock.macro_buffer);
+    assert_eq!(mock.calls(), ["read_macro_buffer"]);
+}
+
+#[test]
+fn read_macro_buffer_hid_error_surfaces_to_the_caller() {
+    let mock = MockConfigIo::failing();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let applied = execute_config_req(
+        ConfigReq::ReadMacroBuffer { reply: tx },
+        true,
+        true,
+        Some(&mock),
+    );
+    assert!(!applied);
+    assert!(matches!(rx.recv().unwrap(), Err(DeviceOpError::Hid(_))));
+}
+
+#[test]
+fn read_macro_buffer_preview_mode_never_touches_io() {
+    let mock = MockConfigIo::new();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let applied = execute_config_req(
+        ConfigReq::ReadMacroBuffer { reply: tx },
+        false,
+        true,
+        Some(&mock),
+    );
+    assert!(!applied);
+    assert!(matches!(
+        rx.recv().unwrap(),
+        Err(DeviceOpError::PreviewMode)
+    ));
+    assert!(mock.calls().is_empty());
+}
+
+#[test]
+fn read_macro_buffer_not_connected_is_rejected() {
+    let io: Option<&MockConfigIo> = None;
+    let (tx, rx) = mpsc::sync_channel(1);
+    let applied = execute_config_req(ConfigReq::ReadMacroBuffer { reply: tx }, true, true, io);
+    assert!(!applied);
+    assert!(matches!(
+        rx.recv().unwrap(),
+        Err(DeviceOpError::NotConnected)
+    ));
 }
 
 #[test]
