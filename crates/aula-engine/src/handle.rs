@@ -14,9 +14,18 @@ use std::thread;
 use aula_fx::Effect;
 use aula_fx::ParamValue;
 use aula_hid::FirmwareVersion;
+use aula_proto::ColorTable;
 use aula_proto::Frame;
+use aula_proto::Keymap;
+use aula_proto::Layer;
+use aula_proto::LedBlock;
 use aula_proto::Model;
+use aula_proto::RgbTable;
 
+use crate::config_rpc::ConfigReq;
+use crate::config_rpc::DeviceConfig;
+use crate::config_rpc::DeviceOpError;
+use crate::config_rpc::TimedKeyEvent;
 use crate::state::State;
 use crate::state::StreamingMode;
 
@@ -58,6 +67,7 @@ pub(crate) enum Cmd {
     SetBrightness(f32),
     SetGamma(f32),
     SetStreamingMode(StreamingMode),
+    Config(Box<ConfigReq>),
     Stop,
 }
 
@@ -85,6 +95,10 @@ pub(crate) struct Shared {
     /// never blocks (unbounded), and a dead subscriber is pruned when
     /// its send fails.
     subscribers: Vec<mpsc::Sender<FrameSnapshot>>,
+    /// Ends of key-event subscribers. Sending here never blocks
+    /// (unbounded), and a dead subscriber is pruned when its send
+    /// fails.
+    key_subscribers: Vec<mpsc::Sender<TimedKeyEvent>>,
 }
 
 impl Shared {
@@ -95,6 +109,7 @@ impl Shared {
             device_info: DeviceInfo::default(),
             streaming_mode: streaming,
             subscribers: Vec::new(),
+            key_subscribers: Vec::new(),
         }
     }
 
@@ -104,6 +119,15 @@ impl Shared {
     pub(crate) fn publish(&mut self, snapshot: FrameSnapshot) {
         self.subscribers
             .retain(|sender| sender.send(snapshot).is_ok());
+    }
+
+    /// Publish one key event to every live subscriber. Never blocks:
+    /// the channels are unbounded, so a slow subscriber builds a
+    /// backlog rather than stalling the loop, and a dropped receiver
+    /// is pruned here.
+    pub(crate) fn publish_key(&mut self, event: TimedKeyEvent) {
+        self.key_subscribers
+            .retain(|sender| sender.send(event).is_ok());
     }
 }
 
@@ -124,6 +148,11 @@ pub struct Config {
     /// renders and publishes frames, but opens nothing and sends
     /// nothing: preview-only mode for the on-screen keyboard.
     pub connect: bool,
+    /// Allow config writes to the device (keymap, LED block, color
+    /// and RGB tables, macro buffer). Defaults to false: write
+    /// operations are rejected before the device is touched, while
+    /// reads still work. Fixed at start, like `connect`.
+    pub writes_enabled: bool,
     /// Read F75 key presses and feed them to the effect. Best-effort:
     /// if the nodes cannot be opened the loop runs without them.
     pub input: bool,
@@ -152,6 +181,7 @@ impl Default for Config {
             // See "Throughput" in docs/protocol/wireless.md.
             gap: std::time::Duration::ZERO,
             connect: true,
+            writes_enabled: false,
             input: true,
             audio: true,
             streaming: StreamingMode::Software,
@@ -267,6 +297,124 @@ impl EngineHandle {
                 }
             });
         out_rx
+    }
+
+    /// Subscribe to key presses and releases from the keyboard.
+    ///
+    /// Every event the loop reads is published here — downs and ups
+    /// alike, stamped on the loop clock — in read order. The
+    /// channels are unbounded, so subscribing and publishing never
+    /// block the loop; a subscriber that falls behind builds a
+    /// backlog instead. A dropped receiver is pruned on the next
+    /// published event. The receiver reports a disconnect once the
+    /// loop stops.
+    pub fn subscribe_keys(&self) -> mpsc::Receiver<TimedKeyEvent> {
+        let (sender, receiver) = mpsc::channel();
+        self.lock_shared().key_subscribers.push(sender);
+        receiver
+    }
+
+    /// Queue one config operation on the loop thread and return the
+    /// receiver its result arrives on. If the loop has already
+    /// stopped, the receiver is answered at once with
+    /// [`DeviceOpError::LoopStopped`].
+    fn send_config<T>(
+        &self,
+        make: impl FnOnce(mpsc::SyncSender<Result<T, DeviceOpError>>) -> ConfigReq,
+    ) -> mpsc::Receiver<Result<T, DeviceOpError>> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let req = make(reply_tx.clone());
+        if self.cmd.send(Cmd::Config(Box::new(req))).is_err() {
+            let _ = reply_tx.send(Err(DeviceOpError::LoopStopped));
+        }
+        reply_rx
+    }
+
+    /// Read the keyboard's stored configuration (LED block, both
+    /// keymap layers, color table group 0, RGB palette) on the loop
+    /// thread. The transfer pauses `0x88` streaming until it
+    /// finishes; the outcome arrives on the returned receiver.
+    pub fn read_device_config(&self) -> mpsc::Receiver<Result<DeviceConfig, DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::ReadDeviceConfig { reply })
+    }
+
+    /// Read the keyboard's LED settings block on the loop thread.
+    pub fn read_led_block(&self) -> mpsc::Receiver<Result<LedBlock, DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::ReadLedBlock { reply })
+    }
+
+    /// Read one keymap layer (`layer`) on the loop thread.
+    pub fn read_keymap(&self, layer: Layer) -> mpsc::Receiver<Result<Keymap, DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::ReadKeymap { layer, reply })
+    }
+
+    /// Read one per-key color table group on the loop thread.
+    pub fn read_color_table(&self, group: u8) -> mpsc::Receiver<Result<ColorTable, DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::ReadColorTable { group, reply })
+    }
+
+    /// Read the keyboard's RGB palette table on the loop thread.
+    pub fn read_rgb_table(&self) -> mpsc::Receiver<Result<RgbTable, DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::ReadRgbTable { reply })
+    }
+
+    /// Write the LED settings block on the loop thread. Rejected
+    /// with [`DeviceOpError::WritesDisabled`] unless the loop was
+    /// started with `writes_enabled`.
+    pub fn write_led_block(&self, block: LedBlock) -> mpsc::Receiver<Result<(), DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::WriteLedBlock { block, reply })
+    }
+
+    /// Write one keymap layer on the loop thread. Rejected with
+    /// [`DeviceOpError::WritesDisabled`] unless writes are enabled.
+    pub fn write_keymap(
+        &self,
+        layer: Layer,
+        keymap: Keymap,
+    ) -> mpsc::Receiver<Result<(), DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::write_keymap(layer, keymap, reply))
+    }
+
+    /// Write one per-key color table group on the loop thread.
+    /// Rejected with [`DeviceOpError::WritesDisabled`] unless
+    /// writes are enabled.
+    pub fn write_color_table(
+        &self,
+        group: u8,
+        colors: ColorTable,
+    ) -> mpsc::Receiver<Result<(), DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::WriteColorTable {
+            group,
+            colors,
+            reply,
+        })
+    }
+
+    /// Write the RGB palette table on the loop thread. Rejected
+    /// with [`DeviceOpError::WritesDisabled`] unless writes are
+    /// enabled.
+    pub fn write_rgb_table(&self, table: RgbTable) -> mpsc::Receiver<Result<(), DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::WriteRgbTable { table, reply })
+    }
+
+    /// Write the whole macro buffer on the loop thread. Rejected
+    /// with [`DeviceOpError::WritesDisabled`] unless writes are
+    /// enabled.
+    pub fn write_macro_buffer(&self, buffer: Vec<u8>) -> mpsc::Receiver<Result<(), DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::WriteMacroBuffer { buffer, reply })
+    }
+
+    /// Write a whole device configuration on the loop thread: LED
+    /// block, both keymap layers, color table group 0, RGB palette,
+    /// and `macro_buffer` when given. Stops at the first failed
+    /// transfer. Rejected with [`DeviceOpError::WritesDisabled`]
+    /// unless writes are enabled.
+    pub fn apply_device_config(
+        &self,
+        config: DeviceConfig,
+        macro_buffer: Option<Vec<u8>>,
+    ) -> mpsc::Receiver<Result<(), DeviceOpError>> {
+        self.send_config(|reply| ConfigReq::apply(config, macro_buffer, reply))
     }
 
     /// The loop's current mode, with the data valid in it.

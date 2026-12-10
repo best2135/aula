@@ -28,6 +28,8 @@ use aula_proto::Status;
 use aula_proto::model_query;
 use aula_proto::status_query;
 
+use crate::config_rpc::TimedKeyEvent;
+use crate::config_rpc::execute_config_req;
 use crate::handle::Cmd;
 use crate::handle::Config;
 use crate::handle::FrameSnapshot;
@@ -103,7 +105,9 @@ impl Runner {
     }
 
     /// Apply every queued command. Effect and parameter changes apply
-    /// directly; a streaming-mode change cannot, because it alters
+    /// directly, as do config requests (executed on this thread, so
+    /// their transfers serialize with streaming); a streaming-mode
+    /// change cannot, because it alters
     /// what the machine does on future ticks, so it is returned as an
     /// [`Event`] for the caller to feed through `step` (and execute
     /// the result of) between ticks. The shared mode the handle reads
@@ -129,6 +133,23 @@ impl Runner {
                         now: self.now(),
                     });
                 }
+                Cmd::Config(req) => {
+                    let req = *req;
+                    // Config transfers run here, on the loop thread,
+                    // so they serialize with `0x88` streaming (which
+                    // simply pauses between ticks while one runs).
+                    // A successful write changes what the keyboard
+                    // shows, so the next frame goes out as a keyframe.
+                    let applied = execute_config_req(
+                        req,
+                        self.config.connect,
+                        self.config.writes_enabled,
+                        self.conn.as_ref(),
+                    );
+                    if applied {
+                        self.planner.request_keyframe();
+                    }
+                }
                 Cmd::Stop => self.stop_requested = true,
             }
         }
@@ -136,11 +157,17 @@ impl Runner {
     }
 
     /// Feed queued key presses and the latest audio bands to the fx
-    /// engine. Both sources are best-effort at open; a missing one
-    /// simply never feeds.
+    /// engine, and broadcast every key event (downs and ups alike)
+    /// to key subscribers. Both sources are best-effort at open; a
+    /// missing one simply never feeds.
     fn feed_inputs(&mut self, t: f32) {
         if let Some(input) = &self.input {
             while let Some(event) = input.try_recv() {
+                self.lock_shared().publish_key(TimedKeyEvent {
+                    usage: event.usage,
+                    down: event.down,
+                    at: self.now(),
+                });
                 if event.down {
                     self.fx.event(&FxEvent::KeyDown {
                         usage: event.usage,

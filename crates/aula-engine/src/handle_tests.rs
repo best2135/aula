@@ -1,3 +1,9 @@
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use aula_fx::Effect;
@@ -5,9 +11,13 @@ use aula_fx::ParamValue;
 
 use crate::Config;
 use crate::DeviceInfo;
+use crate::DeviceOpError;
 use crate::EngineHandle;
 use crate::State;
 use crate::StreamingMode;
+use crate::TimedKeyEvent;
+
+use super::Shared;
 
 /// Preview-only config: no dongle is opened and nothing is sent, so
 /// these tests never touch hardware.
@@ -148,6 +158,108 @@ fn commands_are_accepted_while_running() {
     assert!(handle.set_param("brightness", ParamValue::Float(0.5)));
     assert!(handle.set_brightness(0.75));
     assert!(handle.set_gamma(1.8));
+    handle.stop();
+}
+
+#[test]
+fn writes_are_disabled_by_default() {
+    assert!(!Config::default().writes_enabled);
+}
+
+#[test]
+fn config_ops_answer_preview_mode_on_a_preview_loop() {
+    // Preview-only mode opens no device, so every config op is
+    // answered PreviewMode — writes included, ahead of the
+    // writes-enabled check the preview config also fails.
+    let handle = EngineHandle::start(preview_config());
+    let read = handle
+        .read_device_config()
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("no config reply within 2s"));
+    assert!(matches!(read, Err(DeviceOpError::PreviewMode)));
+    let write = handle
+        .write_led_block(aula_proto::f75_default_led_block())
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("no config reply within 2s"));
+    assert!(matches!(write, Err(DeviceOpError::PreviewMode)));
+    handle.stop();
+}
+
+#[test]
+fn config_op_on_a_stopped_loop_answers_loop_stopped() {
+    // A handle whose command receiver is gone (the loop thread has
+    // exited) answers at once instead of queueing into the void.
+    // Built by hand so no loop — and no device — is involved.
+    let (cmd_tx, cmd_rx) = mpsc::channel();
+    drop(cmd_rx);
+    let handle = EngineHandle {
+        shared: Arc::new(Mutex::new(Shared::new(StreamingMode::Software))),
+        cmd: cmd_tx,
+        stop: Arc::new(AtomicBool::new(false)),
+        thread: None,
+    };
+    let read = handle
+        .read_led_block()
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("no config reply within 2s"));
+    assert!(matches!(read, Err(DeviceOpError::LoopStopped)));
+    let write = handle
+        .write_macro_buffer(vec![1, 2])
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("no config reply within 2s"));
+    assert!(matches!(write, Err(DeviceOpError::LoopStopped)));
+}
+
+#[test]
+fn subscribe_keys_receives_published_downs_and_ups() {
+    let handle = EngineHandle::start(preview_config());
+    let keys = handle.subscribe_keys();
+    // Nothing is published in preview mode (no input source): the
+    // channel is live but empty rather than disconnected.
+    assert!(matches!(
+        keys.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    let down = TimedKeyEvent {
+        usage: 4,
+        down: true,
+        at: Duration::from_millis(10),
+    };
+    let up = TimedKeyEvent {
+        usage: 4,
+        down: false,
+        at: Duration::from_millis(25),
+    };
+    {
+        let mut shared = handle.lock_shared();
+        shared.publish_key(down);
+        shared.publish_key(up);
+    }
+    assert_eq!(
+        keys.recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("no key event within 2s")),
+        down
+    );
+    assert_eq!(
+        keys.recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("no key event within 2s")),
+        up
+    );
+    handle.stop();
+}
+
+#[test]
+fn subscribe_keys_prunes_disconnected_subscribers() {
+    let handle = EngineHandle::start(preview_config());
+    let keys = handle.subscribe_keys();
+    assert_eq!(handle.lock_shared().key_subscribers.len(), 1);
+    drop(keys);
+    handle.lock_shared().publish_key(TimedKeyEvent {
+        usage: 4,
+        down: true,
+        at: Duration::from_millis(10),
+    });
+    assert_eq!(handle.lock_shared().key_subscribers.len(), 0);
     handle.stop();
 }
 
