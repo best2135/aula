@@ -9,6 +9,7 @@ members = [
     "crates/aula-hid",
     "crates/aula-input",
     "crates/aula-proto",
+    "crates/aula-store",
 ]
 
 [workspace.package]
