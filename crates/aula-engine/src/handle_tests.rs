@@ -167,6 +167,26 @@ fn writes_are_disabled_by_default() {
 }
 
 #[test]
+fn config_default_transport_is_none() {
+    assert_eq!(Config::default().transport, None);
+    assert_eq!(preview_config().transport, None);
+}
+
+#[test]
+fn device_info_default_transport_is_none() {
+    assert_eq!(DeviceInfo::default().transport, None);
+    assert_eq!(
+        DeviceInfo::default(),
+        DeviceInfo {
+            model: None,
+            firmware: None,
+            battery: None,
+            transport: None,
+        }
+    );
+}
+
+#[test]
 fn config_ops_answer_preview_mode_on_a_preview_loop() {
     // Preview-only mode opens no device, so every config op is
     // answered PreviewMode — writes included, ahead of the
@@ -182,6 +202,17 @@ fn config_ops_answer_preview_mode_on_a_preview_loop() {
         .recv_timeout(Duration::from_secs(2))
         .unwrap_or_else(|_| panic!("no config reply within 2s"));
     assert!(matches!(write, Err(DeviceOpError::PreviewMode)));
+    handle.stop();
+}
+
+#[test]
+fn read_macro_buffer_answers_preview_mode_on_a_preview_loop() {
+    let handle = EngineHandle::start(preview_config());
+    let read = handle
+        .read_macro_buffer()
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("no macro buffer reply within 2s"));
+    assert!(matches!(read, Err(DeviceOpError::PreviewMode)));
     handle.stop();
 }
 
@@ -208,6 +239,23 @@ fn config_op_on_a_stopped_loop_answers_loop_stopped() {
         .recv_timeout(Duration::from_secs(2))
         .unwrap_or_else(|_| panic!("no config reply within 2s"));
     assert!(matches!(write, Err(DeviceOpError::LoopStopped)));
+}
+
+#[test]
+fn read_macro_buffer_on_a_stopped_loop_answers_loop_stopped() {
+    let (cmd_tx, cmd_rx) = mpsc::channel();
+    drop(cmd_rx);
+    let handle = EngineHandle {
+        shared: Arc::new(Mutex::new(Shared::new(StreamingMode::Software))),
+        cmd: cmd_tx,
+        stop: Arc::new(AtomicBool::new(false)),
+        thread: None,
+    };
+    let read = handle
+        .read_macro_buffer()
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("no macro buffer reply within 2s"));
+    assert!(matches!(read, Err(DeviceOpError::LoopStopped)));
 }
 
 #[test]
