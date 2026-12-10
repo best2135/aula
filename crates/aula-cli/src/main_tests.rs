@@ -40,3 +40,63 @@ fn format_settings_prints_named_fields() {
     let text = format_settings(&block);
     assert!(text.contains("sleep: off (raw 0)\n"), "{text}");
 }
+
+#[test]
+fn dump_bundle_json_carries_every_device_block() {
+    let led_block = LedBlock::parse(&unhex(LED_HEX)).unwrap();
+    let mut normal_layer = Keymap::parse(&vec![0u8; aula_proto::MATRIX_LEN]).unwrap();
+    assert!(normal_layer.set(0, aula_proto::KeyAction::keyboard(0x29)));
+    let mut fn_layer = Keymap::parse(&vec![0u8; aula_proto::MATRIX_LEN]).unwrap();
+    assert!(fn_layer.set(53, aula_proto::KeyAction::Fn));
+    let mut colors = ColorTable::all_off();
+    colors.colors[0] = Rgb::new(0xff, 0x00, 0x00);
+    let mut palette = RgbTable::parse(&vec![0u8; aula_proto::RGB_TABLE_LEN]).unwrap();
+    palette.palettes[0][0] = Rgb::new(0x12, 0x34, 0x56);
+
+    let json = build_dump_bundle_json(
+        "Test dump",
+        &led_block,
+        &normal_layer,
+        &fn_layer,
+        &colors,
+        &palette,
+    )
+    .unwrap();
+    assert!(json.contains("\"schema_version\": 1"), "{json}");
+    assert!(json.contains("\"macros\": []"), "{json}");
+
+    let bundle: ProfileBundle = serde_json::from_str(&json).unwrap();
+    assert_eq!(bundle.schema_version, SCHEMA_VERSION);
+    assert!(bundle.macros.is_empty());
+    assert_eq!(bundle.profile.id, ProfileId(1));
+    assert_eq!(bundle.profile.name, "Test dump");
+    assert_eq!(bundle.profile.led_block().unwrap(), led_block);
+    assert_eq!(bundle.profile.normal_layer().unwrap(), normal_layer);
+    assert_eq!(bundle.profile.fn_layer().unwrap(), fn_layer);
+    assert_eq!(bundle.profile.colors().unwrap(), colors);
+    assert_eq!(bundle.profile.palette().unwrap(), palette);
+}
+
+#[test]
+fn dump_bundle_json_falls_back_to_a_default_name() {
+    let profile = Profile::blank(ProfileId(1), "Seed");
+    let led_block = profile.led_block().unwrap();
+    let normal_layer = profile.normal_layer().unwrap();
+    let fn_layer = profile.fn_layer().unwrap();
+    let colors = profile.colors().unwrap();
+    let palette = profile.palette().unwrap();
+
+    for blank_name in ["", "   "] {
+        let json = build_dump_bundle_json(
+            blank_name,
+            &led_block,
+            &normal_layer,
+            &fn_layer,
+            &colors,
+            &palette,
+        )
+        .unwrap();
+        let bundle: ProfileBundle = serde_json::from_str(&json).unwrap();
+        assert_eq!(bundle.profile.name, "Device dump");
+    }
+}

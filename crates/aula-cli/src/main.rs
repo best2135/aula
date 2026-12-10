@@ -1,5 +1,6 @@
 mod parse;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -8,9 +9,10 @@ use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
 use aula_proto::Effect as FirmwareEffect;
 use aula_proto::{
-    F75_ANSI, LedBlock, Model, Packet, Rgb, SleepTimer, Status, model_query, per_key, solid,
-    status_query,
+    ColorTable, F75_ANSI, Keymap, Layer, LedBlock, Model, Packet, Rgb, RgbTable, SleepTimer,
+    Status, model_query, per_key, solid, status_query,
 };
+use aula_store::{Profile, ProfileBundle, ProfileId, SCHEMA_VERSION};
 use clap::{Parser, Subcommand};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -98,6 +100,30 @@ enum Command {
     Effects,
     /// Print the keyboard's LED settings block (read-only: GET 0x44).
     Settings,
+    /// Print one per-key color table group (read-only: sends only
+    /// the get-colors request). Black entries are hidden unless
+    /// `--all` is given.
+    Colors {
+        /// Color table group, `0..=15`.
+        #[arg(long = "group", default_value_t = 0)]
+        group: u8,
+        /// Print black entries too.
+        #[arg(long = "all")]
+        all: bool,
+    },
+    /// Print the RGB palette table (read-only: sends only the
+    /// get-RGB-table request).
+    Palette,
+    /// Dump the keyboard's device blocks as a profile bundle JSON
+    /// (read-only: sends only get requests).
+    Dump {
+        /// Name for the dumped profile.
+        #[arg(long = "name")]
+        name: Option<String>,
+        /// Write to this file instead of stdout.
+        #[arg(long = "out")]
+        out: Option<PathBuf>,
+    },
 }
 
 /// The outcome of a command that talks to the keyboard.
@@ -409,6 +435,94 @@ fn run_keymap(layer_name: &str) -> Result<(), RunError> {
     Ok(())
 }
 
+/// Prints one per-key color table group (read-only: only the
+/// get-colors request is sent).
+fn run_colors(group: u8, all: bool) -> Result<(), RunError> {
+    let group = parse::validate_color_group(group).map_err(RunError::from)?;
+    let conn = open_first()?;
+    print_device(conn.info());
+    let table = conn.read_color_table(group).map_err(RunError::from)?;
+    for line in parse::format_colors(&table, all) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Prints the RGB palette table (read-only: only the
+/// get-RGB-table request is sent).
+fn run_palette() -> Result<(), RunError> {
+    let conn = open_first()?;
+    print_device(conn.info());
+    let table = conn.read_rgb_table().map_err(RunError::from)?;
+    for line in parse::format_palette(&table) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Builds the portable profile bundle JSON for device blocks read
+/// from the keyboard: profile ID 1 under `name` (falling back to
+/// `Device dump` for a blank name), with no macros. Pure: needs no
+/// hardware, so unit tests can cover it.
+fn build_dump_bundle_json(
+    name: &str,
+    led_block: &LedBlock,
+    normal_layer: &Keymap,
+    fn_layer: &Keymap,
+    colors: &ColorTable,
+    palette: &RgbTable,
+) -> Result<String, String> {
+    let profile_name = if name.trim().is_empty() {
+        "Device dump"
+    } else {
+        name
+    };
+    let mut profile = Profile::blank(ProfileId(1), profile_name);
+    profile.set_led_block(led_block);
+    profile.set_normal_layer(normal_layer);
+    profile.set_fn_layer(fn_layer);
+    profile.set_colors(colors);
+    profile.set_palette(palette);
+    let bundle = ProfileBundle {
+        schema_version: SCHEMA_VERSION,
+        profile,
+        macros: Vec::new(),
+    };
+    serde_json::to_string_pretty(&bundle)
+        .map_err(|err| format!("serializing device dump failed: {err}"))
+}
+
+/// Reads every device block (read-only: only get requests are
+/// sent) and prints or writes the profile bundle JSON.
+fn run_dump(name: Option<String>, out: Option<PathBuf>) -> Result<(), RunError> {
+    let conn = open_first()?;
+    print_device(conn.info());
+    let led_block = conn.read_led_block().map_err(RunError::from)?;
+    let normal_layer = conn.read_keymap(Layer::Normal).map_err(RunError::from)?;
+    let fn_layer = conn.read_keymap(Layer::Fn).map_err(RunError::from)?;
+    let colors = conn.read_color_table(0).map_err(RunError::from)?;
+    let palette = conn.read_rgb_table().map_err(RunError::from)?;
+    let json = build_dump_bundle_json(
+        name.as_deref().unwrap_or("Device dump"),
+        &led_block,
+        &normal_layer,
+        &fn_layer,
+        &colors,
+        &palette,
+    )
+    .map_err(RunError::from)?;
+    match out {
+        Some(path) => {
+            std::fs::write(&path, &json).map_err(|err| {
+                RunError::Message(format!("writing {} failed: {err}", path.display()))
+            })?;
+            println!("wrote {}", path.display());
+        }
+        None => println!("{json}"),
+    }
+    Ok(())
+}
+
 fn run_info() -> Result<(), RunError> {
     let conn = open_first()?;
     print_device(conn.info());
@@ -525,5 +639,8 @@ fn run(command: Command) -> Result<(), RunError> {
         } => run_play(&effect, fps, gap_ms, seconds),
         Command::Effects => run_effects(),
         Command::Settings => run_settings(),
+        Command::Colors { group, all } => run_colors(group, all),
+        Command::Palette => run_palette(),
+        Command::Dump { name, out } => run_dump(name, out),
     }
 }

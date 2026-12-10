@@ -87,6 +87,71 @@ fn format_keymap_lists_named_keys_and_special_indexes() {
 }
 
 #[test]
+fn color_group_validation_accepts_only_0_to_15() {
+    assert_eq!(validate_color_group(0).unwrap(), 0);
+    assert_eq!(validate_color_group(15).unwrap(), 15);
+    let err = validate_color_group(16).unwrap_err();
+    assert!(err.contains("0..=15"), "err: {err}");
+    assert!(validate_color_group(255).is_err());
+}
+
+#[test]
+fn format_colors_skips_black_unless_all() {
+    let mut table = ColorTable {
+        colors: [Rgb::default(); aula_proto::MATRIX_ENTRIES],
+    };
+    table.colors[0] = Rgb::new(0xff, 0x00, 0x00);
+    table.colors[35] = Rgb::new(0x00, 0xff, 0x80);
+    table.colors[84] = Rgb::new(0xaa, 0xbb, 0xcc);
+
+    let lines = format_colors(&table, false);
+    assert_eq!(
+        lines,
+        vec![
+            "0 esc #ff0000".to_string(),
+            "35 space #00ff80".to_string(),
+            "84 knob #aabbcc".to_string(),
+        ]
+    );
+
+    let all = format_colors(&table, true);
+    assert_eq!(all.len(), aula_proto::MATRIX_ENTRIES);
+    assert_eq!(all[1], "1 grave #000000");
+    assert_eq!(all[12], "12 f1 #000000");
+    assert_eq!(all[75], "75 index-75 #000000");
+
+    let black = ColorTable {
+        colors: [Rgb::default(); aula_proto::MATRIX_ENTRIES],
+    };
+    assert!(format_colors(&black, false).is_empty());
+    assert_eq!(
+        format_colors(&black, true).len(),
+        aula_proto::MATRIX_ENTRIES
+    );
+    assert_eq!(hex_color(Rgb::new(0x0a, 0xb0, 0x0c)), "#0ab00c");
+}
+
+#[test]
+fn format_palette_lists_every_palette_as_hex_row() {
+    let mut table = RgbTable {
+        palettes: [[Rgb::default(); aula_proto::RGB_COLORS_PER_PALETTE]; aula_proto::RGB_PALETTES],
+        trailer: [0; aula_proto::RGB_TABLE_TRAILER],
+    };
+    table.palettes[0][0] = Rgb::new(0xff, 0x00, 0x00);
+    table.palettes[0][1] = Rgb::new(0x00, 0xff, 0x00);
+    table.palettes[22][6] = Rgb::new(0x12, 0x34, 0x56);
+
+    let lines = format_palette(&table);
+    assert_eq!(lines.len(), aula_proto::RGB_PALETTES);
+    assert_eq!(
+        lines[0],
+        "0: #ff0000 #00ff00 #000000 #000000 #000000 #000000 #000000"
+    );
+    assert!(lines[22].starts_with("22: "), "{}", lines[22]);
+    assert!(lines[22].ends_with("#123456"), "{}", lines[22]);
+}
+
+#[test]
 fn raw_accepts_the_documented_model_query() {
     assert_eq!(validate_raw(model_query().bytes()).unwrap(), model_query());
 }
