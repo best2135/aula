@@ -199,17 +199,32 @@ impl std::fmt::Debug for WiredReport {
     }
 }
 
-/// Frames a read request: header
-/// `[0x06, cmd, sub, 0, 1, 0, len_lo, len_hi]` with a zero payload.
-/// `expected_len` is the reply size written, little-endian, to bytes 6..8.
-pub fn read_request(cmd: WiredCommand, sub: u8, expected_len: u16) -> WiredReport {
+/// Frames a paged read request: header
+/// `[0x06, cmd, sub, 0, total, index, len_lo, len_hi]` with a zero payload.
+/// `chunk_len` is the reply chunk size written, little-endian, to bytes
+/// 6..8.
+pub fn read_page_request(
+    cmd: WiredCommand,
+    sub: u8,
+    total: u8,
+    index: u8,
+    chunk_len: u16,
+) -> WiredReport {
     let mut b = [0u8; REPORT_LEN];
     b[0] = REPORT_ID;
     b[1] = cmd.byte();
     b[2] = sub;
-    b[4] = 1;
-    b[6..8].copy_from_slice(&expected_len.to_le_bytes());
+    b[4] = total;
+    b[5] = index;
+    b[6..8].copy_from_slice(&chunk_len.to_le_bytes());
     WiredReport(b)
+}
+
+/// Frames a read request: header
+/// `[0x06, cmd, sub, 0, 1, 0, len_lo, len_hi]` with a zero payload.
+/// `expected_len` is the reply size written, little-endian, to bytes 6..8.
+pub fn read_request(cmd: WiredCommand, sub: u8, expected_len: u16) -> WiredReport {
+    read_page_request(cmd, sub, 1, 0, expected_len)
 }
 
 /// The model ID request: send, then read the reply feature report.
