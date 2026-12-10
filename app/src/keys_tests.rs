@@ -103,3 +103,37 @@ fn shortcuts_carry_their_modifiers() {
         Some(KeyAction::keyboard_with_modifiers(0x03, 0x17))
     );
 }
+
+#[test]
+fn a_keymap_read_from_the_keyboard_replaces_an_unedited_copy() {
+    let mut keys = Keys::default();
+    let caps = F75_ANSI.keys[index_of(KeyId::CapsLock)].led;
+    let mut read = f75_default_keymap(Layer::Normal);
+    read.set(usize::from(caps), KeyAction::keyboard(0x29));
+    keys.loaded(Layer::Normal, Ok(read));
+    assert_eq!(keys.source, Source::Keyboard);
+    assert_eq!(keys.action(Layer::Normal, caps), KeyAction::keyboard(0x29));
+    assert!(!keys.has_edits());
+}
+
+#[test]
+fn a_late_read_keeps_edits_made_meanwhile() {
+    let mut keys = Keys::default();
+    let m = index_of(KeyId::M);
+    keys.step(KeysEvent::Assign(KeyAction::keyboard(0x13)), Some(m));
+    keys.loaded(Layer::Normal, Ok(f75_default_keymap(Layer::Normal)));
+    let led = F75_ANSI.keys[m].led;
+    assert_eq!(keys.action(Layer::Normal, led), KeyAction::keyboard(0x13));
+    assert!(keys.has_edits());
+}
+
+#[test]
+fn a_failed_read_says_why_and_keeps_the_factory_keymap() {
+    let mut keys = Keys::default();
+    keys.loaded(Layer::Fn, Err("keyboard is not connected".to_owned()));
+    assert_eq!(
+        keys.source,
+        Source::ReadFailed("keyboard is not connected".to_owned())
+    );
+    assert!(keys.remapped().is_empty());
+}

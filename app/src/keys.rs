@@ -32,11 +32,26 @@ pub enum KeysEvent {
     Category(ActionCategory),
 }
 
+/// Where the keymap the panel starts from came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Not read yet: the F75 factory keymap.
+    Factory,
+    /// Read from the connected keyboard.
+    Keyboard,
+    /// The read failed; still on the factory keymap.
+    ReadFailed(String),
+}
+
 pub struct Keys {
     pub layer: Layer,
     /// Working keymaps, `[normal, fn]`, indexed by LED.
     maps: [Keymap; 2],
+    /// What the keyboard holds, as far as the app knows: the last
+    /// read, or the factory keymap before one.
+    stored: [Keymap; 2],
     defaults: [Keymap; 2],
+    pub source: Source,
     pub listening: bool,
     pub query: TextEdit,
     pub category: ActionCategory,
@@ -51,7 +66,9 @@ impl Default for Keys {
         Keys {
             layer: Layer::Normal,
             maps: defaults,
+            stored: defaults,
             defaults,
+            source: Source::Factory,
             listening: false,
             query: TextEdit::new(""),
             category: ActionCategory::Keyboard,
@@ -99,6 +116,28 @@ impl Keys {
                     .map(move |(i, _)| (layer, i))
             })
             .collect()
+    }
+
+    /// Whether the working keymap differs from what the keyboard holds.
+    pub fn has_edits(&self) -> bool {
+        self.maps != self.stored
+    }
+
+    /// A keymap layer read from the keyboard. It replaces the working
+    /// copy only while that copy has no edits, so a slow read never
+    /// throws away changes made meanwhile.
+    pub fn loaded(&mut self, layer: Layer, read: Result<Keymap, String>) {
+        match read {
+            Ok(map) => {
+                let i = slot(layer);
+                if self.maps[i] == self.stored[i] {
+                    self.maps[i] = map;
+                }
+                self.stored[i] = map;
+                self.source = Source::Keyboard;
+            }
+            Err(e) => self.source = Source::ReadFailed(e),
+        }
     }
 
     /// Points `led` on `layer` at macro `index`, as the keyboard stores

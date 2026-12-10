@@ -8,7 +8,7 @@ use rune_kit::TextInput;
 use super::theme;
 use super::ui;
 use crate::App;
-use crate::keys::KeysEvent;
+use crate::keys::{KeysEvent, Source};
 use crate::state::Event;
 
 const CATEGORIES: [(ActionCategory, &str); 5] = [
@@ -55,6 +55,7 @@ fn layers(app: &App) -> El {
         .w_full()
         .px(20.0)
         .py(16.0)
+        .gap(10.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme::line())
         .child(ui::segmented(
             "layer",
@@ -62,6 +63,28 @@ fn layers(app: &App) -> El {
             app.studio.keys.layer,
             |l| Event::Keys(KeysEvent::Layer(l)),
         ))
+        .child(source_line(&app.studio.keys.source))
+}
+
+/// One line saying whether these are the keyboard's own keys.
+fn source_line(source: &Source) -> El {
+    let (line, color) = match source {
+        Source::Keyboard => ("Read from your keyboard.".to_owned(), theme::muted()),
+        Source::Factory => (
+            "Factory keymap. Your keyboard's own is read once it connects.".to_owned(),
+            theme::muted(),
+        ),
+        Source::ReadFailed(e) => (
+            format!("Could not read your keyboard's keymap ({e}). Showing the factory one."),
+            theme::warn(),
+        ),
+    };
+    text(line)
+        .key("source")
+        .w_full()
+        .wrap()
+        .font(theme::SMALL)
+        .color(color)
 }
 
 fn nothing_selected() -> El {
@@ -208,13 +231,16 @@ fn changes(app: &App) -> Option<El> {
         );
     }
     Some(
-        ui::section("changed", &format!("Changed · {}", changed.len()))
-            .gap(6.0)
-            .child(list)
-            .child(ui::note(
-                "write-note",
-                "Kept in Aula Studio for now. Writing keymaps to the F75 is not tested yet.",
-            )),
+        ui::section(
+            "changed",
+            &format!("Changed from factory · {}", changed.len()),
+        )
+        .gap(6.0)
+        .child(list)
+        .child(ui::note(
+            "write-note",
+            "Kept in Aula Studio for now. Writing keymaps to the F75 is not tested yet.",
+        )),
     )
 }
 

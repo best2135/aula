@@ -48,7 +48,7 @@ fn setup(app: &mut App, wake: Waker) {
 }
 
 fn poll(app: &mut App, t: f64, _tx: &mut Tx) -> bool {
-    let Some(live) = &app.live else {
+    let Some(live) = &mut app.live else {
         app.send(Event::Tick(t as f32));
         return true;
     };
@@ -56,7 +56,11 @@ fn poll(app: &mut App, t: f64, _tx: &mut Tx) -> bool {
     let frame = live.take_frame();
     let keys = live.take_keys();
     let facts = live.facts();
-    let mut changed = !keys.is_empty();
+    let keymaps = live.take_keymaps(link);
+    let mut changed = !keys.is_empty() || !keymaps.is_empty();
+    for (layer, read) in keymaps {
+        app.send(Event::KeymapRead(layer, Box::new(read)));
+    }
     if link != app.studio.link {
         app.send(Event::EngineLink(link));
         changed = true;

@@ -96,6 +96,8 @@ pub enum Event {
         down: bool,
     },
     ResetKeyTest,
+    /// A keymap layer read from the keyboard, or why the read failed.
+    KeymapRead(Layer, Box<Result<aula_proto::Keymap, String>>),
 }
 
 pub struct Studio {
@@ -299,6 +301,7 @@ impl Studio {
             Event::EngineFacts(facts) => self.facts = facts,
             Event::F75Key { usage, down } => self.key_test.key(usage, down),
             Event::ResetKeyTest => self.key_test = KeyTest::default(),
+            Event::KeymapRead(layer, read) => self.keys.loaded(layer, *read),
         }
         cmds
     }
