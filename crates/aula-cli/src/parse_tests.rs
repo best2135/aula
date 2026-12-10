@@ -168,6 +168,64 @@ fn raw_refuses_undocumented_command_bytes() {
 }
 
 #[test]
+fn transport_names_parse_case_insensitively() {
+    assert_eq!(parse_transport("auto").unwrap(), None);
+    assert_eq!(parse_transport("AUTO").unwrap(), None);
+    assert_eq!(parse_transport("Auto").unwrap(), None);
+    assert_eq!(parse_transport("wired").unwrap(), Some(Transport::Wired));
+    assert_eq!(parse_transport("WIRED").unwrap(), Some(Transport::Wired));
+    assert_eq!(parse_transport("Wired").unwrap(), Some(Transport::Wired));
+    assert_eq!(parse_transport("dongle").unwrap(), Some(Transport::Dongle));
+    assert_eq!(parse_transport("DONGLE").unwrap(), Some(Transport::Dongle));
+    assert_eq!(parse_transport("Dongle").unwrap(), Some(Transport::Dongle));
+    let err = parse_transport("bluetooth").unwrap_err();
+    assert!(err.contains("auto"), "err: {err}");
+    assert!(err.contains("wired"), "err: {err}");
+    assert!(err.contains("dongle"), "err: {err}");
+    assert!(parse_transport("").is_err());
+}
+
+#[test]
+fn solid_frame_sets_every_f75_key_led() {
+    let color = Rgb::new(0x12, 0x34, 0x56);
+    let frame = solid_frame(color);
+    for key in F75_ANSI.keys {
+        assert_eq!(frame.get(key.led), Some(color), "led {}", key.led);
+    }
+    assert_eq!(frame.len(), F75_ANSI.keys.len());
+    assert_eq!(frame.get(84), None);
+}
+
+#[test]
+fn keys_frame_sets_only_the_listed_leds() {
+    let color = Rgb::new(0x00, 0xff, 0x00);
+    let frame = keys_frame(color, &[35, 0]);
+    assert_eq!(frame.get(35), Some(color));
+    assert_eq!(frame.get(0), Some(color));
+    assert_eq!(frame.len(), 2);
+    assert_eq!(frame.get(1), None);
+    assert_eq!(frame.get(53), None);
+    assert!(keys_frame(color, &[]).is_empty());
+}
+
+#[test]
+fn identify_frame_lights_one_led_and_dims_the_rest() {
+    let active = Rgb::new(255, 255, 255);
+    let rest = Rgb::new(0, 0, 64);
+    let frame = identify_frame(35, active, rest);
+    assert_eq!(frame.get(35), Some(active));
+    for key in F75_ANSI.keys {
+        if key.led != 35 {
+            assert_eq!(frame.get(key.led), Some(rest), "led {}", key.led);
+        }
+    }
+    assert_eq!(frame.len(), F75_ANSI.keys.len());
+    let off_layout = identify_frame(84, active, rest);
+    assert_eq!(off_layout.get(84), Some(active));
+    assert_eq!(off_layout.get(35), Some(rest));
+}
+
+#[test]
 fn raw_refuses_wrong_length_and_report_id() {
     assert!(validate_raw(&[0x13, 0x05]).is_err());
     let mut bytes = *model_query().bytes();

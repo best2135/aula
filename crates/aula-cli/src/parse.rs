@@ -1,4 +1,5 @@
-use aula_proto::{ColorTable, Keymap, Layer, RgbTable, key_for_led};
+use aula_hid::Transport;
+use aula_proto::{ColorTable, Frame, Keymap, Layer, RgbTable, key_for_led};
 use aula_proto::{F75_ANSI, KeyId, PACKET_LEN, Packet, REPORT_ID, Rgb};
 
 /// Command bytes documented in `docs/protocol/wireless.md`. `aula raw`
@@ -130,6 +131,49 @@ pub fn parse_key_name(s: &str) -> Result<KeyId, String> {
 
 /// Parses hex bytes given as one string (`1305..19`) or several
 /// whitespace-separated tokens joined together.
+/// Parses a transport name case-insensitively: `auto` means no
+/// preference (`None`), `wired` and `dongle` select that transport.
+pub fn parse_transport(s: &str) -> Result<Option<Transport>, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "auto" => Ok(None),
+        "wired" => Ok(Some(Transport::Wired)),
+        "dongle" => Ok(Some(Transport::Dongle)),
+        _ => Err(format!(
+            "unknown transport {s:?}; valid transports: auto, wired, dongle"
+        )),
+    }
+}
+
+/// Builds a wired direct frame with every F75 key LED set to `color`.
+pub fn solid_frame(color: Rgb) -> Frame {
+    let mut frame = Frame::new();
+    for key in F75_ANSI.keys {
+        frame.set(key.led, color);
+    }
+    frame
+}
+
+/// Builds a wired direct frame setting only the listed `leds` to
+/// `color`; every other LED is left unset (black in a direct frame).
+pub fn keys_frame(color: Rgb, leds: &[u8]) -> Frame {
+    let mut frame = Frame::new();
+    for &led in leds {
+        frame.set(led, color);
+    }
+    frame
+}
+
+/// Builds a wired direct frame for `aula identify`: `active_led` is
+/// `active` and every other F75 key LED is `rest`.
+pub fn identify_frame(active_led: u8, active: Rgb, rest: Rgb) -> Frame {
+    let mut frame = Frame::new();
+    for key in F75_ANSI.keys {
+        frame.set(key.led, rest);
+    }
+    frame.set(active_led, active);
+    frame
+}
+
 /// Parses a keymap layer name (`normal` or `fn`, case-insensitive).
 pub fn parse_layer(s: &str) -> Result<Layer, String> {
     match s.to_ascii_lowercase().as_str() {
