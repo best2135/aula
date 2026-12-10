@@ -151,7 +151,7 @@ impl Store {
                     fps: 30,
                     start_minimized: false,
                 },
-                profiles: vec![Profile::blank(ProfileId(1), "Default")],
+                profiles: vec![Profile::f75_default(ProfileId(1), "Default")],
                 macros: Vec::new(),
                 next_profile_id: 2,
                 next_macro_id: 1,
@@ -239,7 +239,7 @@ impl Store {
     pub fn create_profile(&mut self, name: &str) -> Result<ProfileId, StoreError> {
         let name = clean_name(name)?;
         let id = self.allocate_profile_id()?;
-        self.profiles.push(Profile::blank(id, name));
+        self.profiles.push(Profile::f75_default(id, name));
         Ok(id)
     }
 
