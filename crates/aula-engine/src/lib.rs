@@ -18,13 +18,20 @@
 //! [`StreamingMode`]), reports [`State`],
 //! [`Stats`] and the latest [`DeviceInfo`] (model, firmware, battery;
 //! the battery is polled on connect and every minute while running),
-//! and streams latest-wins [`FrameSnapshot`]s to preview subscribers
-//! without ever blocking the loop. Dropping the handle stops the loop.
+//! streams latest-wins [`FrameSnapshot`]s to preview subscribers and
+//! key events to key subscribers, and runs serialized device-config
+//! reads and writes ([`DeviceConfig`]) on the loop thread without
+//! ever blocking it. Dropping the handle stops the loop.
 
+mod config_rpc;
 mod handle;
 mod runner;
 mod state;
 
+pub use config_rpc::DeviceConfig;
+pub use config_rpc::DeviceOpError;
+pub use config_rpc::TimedKeyEvent;
+pub use config_rpc::recorded_steps_to_actions;
 pub use handle::Config;
 pub use handle::DeviceInfo;
 pub use handle::EngineHandle;
