@@ -163,4 +163,5 @@ pub use wired::WiredParseError;
 pub use wired::WiredReport;
 pub use wired::decode_pages;
 pub use wired::encode_pages;
+pub use wired::read_page_request;
 pub use wired::read_request;

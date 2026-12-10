@@ -4,9 +4,13 @@ The F75 wired over USB enumerates as `258a:010c` ("BY Tech Gaming Keyboard",
 Sinowealth controller). This transport is separate from the 2.4G dongle in
 [wireless.md](wireless.md): different device, different framing.
 
-Nothing here is `confirmed` on a wired F75 in this repo yet — the keyboard
-has not been plugged in by cable during this work. Labels used in this file:
+The read-only facts marked `confirmed` below were seen on a real F75 over
+wired USB in a read-only readback with no write command sent
+(`research/f75-wired-readback.md`). Write paths remain
+`decompiled`/`related` unless a section says otherwise. Labels used in
+this file:
 
+- `confirmed`: seen on a real F75 wired (`research/f75-wired-readback.md`).
 - `related`: seen in code for this PID family (`258a:010c`) or a sibling
   Sinowealth board, not yet seen on a wired F75 here.
 - `inferred`: derived from a sibling board's captures or code, or from an
@@ -35,6 +39,10 @@ endpoint, plus collection `0x06` (`related`). Whether interface 1 carries
 further collections (system, consumer, NKRO, mouse) on the F75 is
 `inferred` from sibling Sinowealth descriptors and is not needed for
 lighting.
+
+On a real F75 wired (`confirmed`, `research/f75-wired-readback.md`): USB
+`258a:010c`, `bcdDevice` `1100` (`V11.0.0`), interface 1 usage page
+`0xFF00` / usage `0x0001`, feature report `0x06`, 520 bytes.
 
 ## Report layout
 
@@ -67,11 +75,14 @@ from offset 8, in LED-index order (`related`). Slots are sparse: the F75
 uses LED indexes 0–89 with gaps, and the length word `0x017A` (378 = 126
 slots × 3) is a family constant, larger than the F75's 80 LEDs.
 
-For detection (`0x82`) the request is `06 82 01 00 01 00 06` padded with
-zeros to 520 bytes (`related` bytes; header fields now read sub `01`,
-`00`, total `01`, index `00`, chunk length `06 00` under the `decompiled`
-layout above). The OEM wired Psd read hard-codes cmd `0x82`, length 6
-(`decompiled`, [oem/handshake.md](oem/handshake.md)).
+For detection (`0x82`) the request is
+`06 82 01 00 01 00 06 00` padded with zeros to 520 bytes (`confirmed`
+request header, `research/f75-wired-readback.md`; header fields read sub
+`01`, `00`, total `01`, index `00`, chunk length `06 00` under the
+`decompiled` layout above). The reply payload is
+`03 00 00 00 00 cd` (`confirmed`, `research/f75-wired-readback.md`). The
+OEM wired Psd read hard-codes cmd `0x82`, length 6 (`decompiled`,
+[oem/handshake.md](oem/handshake.md)).
 
 Enumeration (`decompiled`): the `Fw=0x18` (24, F75) wired filter is usage
 page `0xFF00` / usage 1 with the 520 length field; an `Fw=0x1a` branch
@@ -90,19 +101,19 @@ no config data (`inferred`, from the F87-derived reference below).
 
 | Byte 1 | Name | Direction | Evidence |
 |---|---|---|---|
-| `0x82` | Product signature / Psd read (6 bytes) | host to keyboard, then GET | `related` offset; OEM cmd/length `decompiled` |
+| `0x82` | Product signature / Psd read (6 bytes) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd/length `decompiled` |
 | `0x03` | SetMatrix (sub = layer) | host to keyboard | `decompiled` ([oem/keymap.md](oem/keymap.md)) |
-| `0x83` | GetMatrix (sub = layer) | host to keyboard, then GET | `decompiled` |
+| `0x83` | GetMatrix (sub = layer) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
 | `0x04` | SetLED (128-byte config block) | host to keyboard | `decompiled` ([oem/settings.md](oem/settings.md)); see wireless layout |
-| `0x84` | GetLED (128 bytes) | host to keyboard, then GET | `decompiled` |
+| `0x84` | GetLED (128 bytes) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
 | `0x05` | SetMacro (sub 0) | host to keyboard | `decompiled` ([oem/macros.md](oem/macros.md)) |
-| `0x85` | GetMacro | host to keyboard, then GET | `decompiled` |
+| `0x85` | GetMacro | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
 | `0x06` | SetGame — per-key colors (sub = arg) | host to keyboard | `decompiled`. **Not** the dongle reset: wired `0x06` is a colour write; the dongle's `0x06` reset applies only through the wireless delegate |
-| `0x86` | GetGame — per-key colors (sub = arg) | host to keyboard, then GET | `decompiled` |
+| `0x86` | GetGame — per-key colors (sub = arg) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
 | `0x08` | SetRealData — direct per-LED RGB stream (realtime write) | host to keyboard | `related` header; OEM slot `decompiled` |
 | `0x88` | GetRealData — **read** | host to keyboard, then GET | `decompiled`. Wired `0x88` is a read request, the opposite direction from dongle `0x88` realtime writes; do not merge the two meanings |
 | `0x0A` | SetLedRgbTab — RGB palette write (sub 0) | host to keyboard | `decompiled` |
-| `0x8A` | GetLedRgbTab — RGB palette read (490 bytes in a 512 page) | host to keyboard, then GET | `decompiled` |
+| `0x8A` | GetLedRgbTab / GetRgbTab — RGB palette read (490 bytes) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
 | `0x0B` | SetScreenParam (sub 0) | host to keyboard | `decompiled` |
 | `0x0E` | Music data (slot 15; name inferred) | host to keyboard | `decompiled` cmd, name `inferred` |
 | `0x11` | **DANGER — ResetDevice (factory reset)** | host to keyboard | `decompiled`. **Never send** |
@@ -112,12 +123,17 @@ that do **not** match this table (address-style headers, `0x8A`/`0x0A` as
 a 512-byte colour table, `0x84`/`0x04` config offsets) are kept below
 labelled as sibling leads, not F75 wired facts.
 
-Only `0x82` and `0x08` are encoded in `aula-proto` (`wired.rs`). The rest
-are specified here as leads, not encoders: per this repo's protocol rules a
+Read requests are encoded generically in `aula-proto` (`wired.rs`):
+`read_request` frames a single-page read and `read_page_request` frames
+one page of a paged read, both with a zero payload. The direct frame
+`0x08` is also encoded there. The write rows above remain specified here
+as `decompiled` leads, not encoders: per this repo's protocol rules a
 write encoder lands only with a capture or a read-back behind it. The
 `decompiled` rows above describe what the OEM app sends; they are not by
-themselves a licence to send — no wired F75 capture/read-back exists in
-this repo yet.
+themselves a licence to send. The read-back in
+`research/f75-wired-readback.md` confirms the read rows marked
+`confirmed` above; it sent no write command, so no write path here is
+`confirmed` by it.
 
 Wired transfer shape (`decompiled`, [oem/handshake.md](oem/handshake.md)):
 payloads chunk at 512 bytes per page; the reader reassembles from offset
@@ -129,11 +145,33 @@ anyway. When a wireless object is attached, the wired accessors delegate
 to the dongle instead — so a wired-slot call may never touch this
 transport.
 
+### Confirmed read-only readback — `confirmed`
+
+Each read below was sent as a 520-byte `SetFeature` report and read back
+with `GetFeature` on report `0x06`; no write command was sent
+(`confirmed`, `research/f75-wired-readback.md`). Reply headers echo the
+request header byte for byte in every row.
+
+| Read | Request header (bytes `0..8`) | Reply payload |
+|---|---|---|
+| `0x82` GetPsd | `06 82 01 00 01 00 06 00` | 6 bytes `03 00 00 00 00 cd`; model `0xCD` at report byte 13 |
+| `0x84` GetLED | `06 84 00 00 01 00 80 00` | 128 bytes ending `5a a5`; decodes as the wireless `LedBlock` layout, mode 15 (`Windmill`), sleep raw 2 (60 s) |
+| `0x83` GetMatrix sub 0, len 504 | `06 83 00 00 01 00 f8 01` | 504-byte matrix layer; decodes as the F75 normal layer |
+| `0x83` GetMatrix sub 1, len 504 | `06 83 01 00 01 00 f8 01` | 504-byte matrix layer; decodes as the F75 Fn layer |
+| `0x83` GetMatrix sub 0, len 512 | `06 83 00 00 01 00 00 02` | Same 504 bytes, plus `00 00 00 00 00 00 5a a5` at 504..512 (the `00 00 5a a5` footer at 508..512) |
+| `0x86` GetGame sub 0, len 378 | `06 86 00 00 01 00 7a 01` | 378 bytes planar RGB (126 entries) |
+| `0x86` GetGame sub 0, len 384 | `06 86 00 00 01 00 80 01` | Same 378 bytes, plus `ff 00 00 00 00 00` at 378..384 |
+| `0x8A` GetRgbTab | `06 8a 00 00 01 00 ea 01` | 490 bytes ending `03 00 00 00 00 cd 01` |
+| `0x85` GetMacro page `idx` | `06 85 00 00 08 <idx> 00 02` (`SetFeature`) | `GetFeature` echoes `total=8`, `index=idx`, `len=512`; all 8 pages (4,096 bytes) zero on this device (empty macro store) |
+
 ### `0x82` model ID
 
 Send the 520-byte request above, then read the 520-byte feature report.
+On a real F75 the reply payload is `03 00 00 00 00 cd` (`confirmed`,
+`research/f75-wired-readback.md`).
 Byte 13 of the reply is the model ID: `0xCD` is the F75, `0xA4` is the F99
-(`related`, OpenRGB MR !3062 and SignalRGB use exactly this offset; the
+(F75 offset `confirmed` as above; F99 and the offset itself also
+`related`, OpenRGB MR !3062 and SignalRGB use exactly this offset; the
 SignalRGB plugin keys its whole device table on it). Under the
 `decompiled` layout the payload starts at byte 8, so bytes 8–13 are the
 6-byte Psd and byte 13 is Psd[5], the model byte — the same fingerprint
@@ -161,7 +199,7 @@ chunk. There is no sub-mode nibble on the wired realtime path; the
 `0x88` sub-modes are a wireless-transport feature. Wired `GetRealData`
 (cmd `0x88` sub 0) has no wireless delegate, unlike the other getters.
 
-### Config region (`0x84` / `0x04`) — `decompiled` on the OEM wired path
+### Config region (`0x84` / `0x04`) — read `confirmed`, write `decompiled`
 
 The OEM wired GetLED/SetLED use the same 128-byte block as the dongle
 (`decompiled`, [oem/settings.md](oem/settings.md),
@@ -174,6 +212,11 @@ the mode byte is `0x0a`, the custom flag `0x09` (UI index equals
 `StartGp + GaoshouGroupIndex` (`0x20` + group, not a direction field),
 bytes `0x38`–`0x39` are always `ff ff`, sleep raw `0x18` (0 = off),
 debounce `0x03` — see the full byte map in [wireless.md](wireless.md).
+The `0x84` read itself is `confirmed` on a wired F75
+(`research/f75-wired-readback.md`): request
+`06 84 00 00 01 00 80 00`, then 128 bytes ending `5a a5` that decode as
+the wireless `LedBlock` layout with mode 15 (`Windmill`) and sleep raw
+2 (60 s). The *write* path (`0x04`) remains `decompiled` only.
 **The OEM writes only effect slots 0–15 on the F75** (the runtime
 count is 16: 20 named effects minus 4 `LedMask`-hidden); slots 16–19
 are preserved from the preceding read. The wired
@@ -190,9 +233,10 @@ effect slots at region offsets 64 + 2n with an address header
 command, and suspected the hardware effect numbering runs one ahead of
 the OEM app's. Those offsets conflict with the `decompiled` block above
 (slots at `0x3a`, `0x3a` = 58 decimal); keep them labelled `inferred`
-sibling data. Nothing here is `confirmed` on a wired F75.
+sibling data. The `decompiled` block layout above is the one the
+`confirmed` wired read decodes with; the sibling offsets are not.
 
-### Colour and palette tables (`0x06`/`0x86`, `0x0A`/`0x8A`) — `decompiled`
+### Colour and palette tables (`0x06`/`0x86`, `0x0A`/`0x8A`) — reads `confirmed`, writes `decompiled`
 
 On the OEM wired path, per-key colours are SetGame/GetGame: write cmd
 `0x06`, read cmd `0x86`, sub = arg (`decompiled`,
@@ -203,8 +247,15 @@ group index with a **384-byte** planar buffer (`MatrixLen=128 × 3`
 plane stride; 378 key bytes). The RGB palette table is
 SetLedRgbTab/GetLedRgbTab: write `0x0A`, read `0x8A`, sub 0
 (`decompiled`; delegates to the wireless object when present). The
-490-byte read size and trailer are `confirmed` on the dongle only —
-see [wireless.md](wireless.md). The OEM palette *write* builds entry
+reads are `confirmed` on a wired F75
+(`research/f75-wired-readback.md`): `0x86` sub 0 with len 378
+(`7a 01`) returns 378 bytes planar RGB, and with len 384 returns the
+same 378 bytes plus `ff 00 00 00 00 00` at 378..384; the 378-byte
+prefix decodes as the per-key colour table with nine blue keys. `0x8A`
+with request `06 8a 00 00 01 00 ea 01` returns 490 bytes ending
+`03 00 00 00 00 cd 01`, matching the wireless palette read size and
+trailer — see [wireless.md](wireless.md). Both writes remain
+`decompiled` only. The OEM palette *write* builds entry
 0's palette at offset 0 and sends `(count+1)*21` = 357 bytes on the
 F75, or a 512-byte CRC-framed buffer (`5a a5` at offset 506, rest
 zero) when `CRC=1` — which conflicts with the third-party
@@ -216,7 +267,7 @@ the config address, reported byte-exact read-back, but could not make
 the board display it via the expected self-define slot. Unresolved as
 a sibling claim; for the F75 OEM path `0x0A`/`0x8A` are the palette.
 
-### Keymap matrix (`0x03` / `0x83`) — `decompiled`
+### Keymap matrix (`0x03` / `0x83`) — read `confirmed`, write `decompiled`
 
 Wired SetMatrix is cmd `0x03`, GetMatrix is cmd `0x83` (the formerly
 unnamed wrapper in `research/oem-software/inventory.md` §4.3 is
@@ -226,8 +277,12 @@ buffer is `MatrixLen=128` × 4 = 512 bytes, with a `00 00 5a a5` footer
 at bytes 508–511 when `CRC=1`), never single entries. `MatrixLen=128`
 is the OEM internal capacity (loader default `0x80`); the wire matrix
 block is 126 entries / 504 bytes (`confirmed` on the dongle,
-[oem/device-data.md](oem/device-data.md)). Whether a wired F75 replies
-504 or 512 bytes is unobserved — keep both facts labelled.
+[oem/device-data.md](oem/device-data.md)). A wired F75 also replies
+504 bytes (`confirmed`, `research/f75-wired-readback.md`): sub 0
+(len 504, `f8 01`) decodes as the F75 normal layer and sub 1 (len 504)
+as the Fn layer. Sub 0 with len 512 returns the same 504 bytes plus
+`00 00 00 00 00 00 5a a5` at 504..512 (the `00 00 5a a5` footer at
+508..512). The write path (`0x03`) remains `decompiled` only.
 
 Sibling lead, not F75: F87 factory blobs (`inferred`) had layer in
 byte 2 (`0x00` base, `0x01` FN1), bytes 6..8 `00 FF`, then
@@ -235,14 +290,19 @@ byte 2 (`0x00` base, `0x01` FN1), bytes 6..8 `00 FF`, then
 page `0x0C`) with a `5A A5` trailer at bytes 518..520. That slot/trailer
 shape does not match the OEM F75 matrix path above.
 
-### Macros (`0x05` / `0x85`) — `decompiled`
+### Macros (`0x05` / `0x85`) — read `confirmed`, write `decompiled`
 
 Wired SetMacro is cmd `0x05` (sub 0), GetMacro is cmd `0x85`, in the
 520-byte frame above, 512 bytes per page, no ack on write (`decompiled`,
 [oem/macros.md](oem/macros.md)). The buffer format (directory + records
 + 4-byte events) and the type-`0x03` matrix binding are transport-
-independent; see [wireless.md](wireless.md). No macro bytes have been
-seen on a real wired F75.
+independent; see [wireless.md](wireless.md). The `0x85` read is
+`confirmed` on a real wired F75 (`research/f75-wired-readback.md`):
+per page, `SetFeature(06 85 00 00 08 <idx> 00 02)` for `idx` 0..7,
+then `GetFeature` echoes `total=8`, `index=idx`, `len=512`. All
+4,096 bytes (8 pages × 512) read back zero — an empty macro store on
+that device, so no nonzero macro record has been seen over wired yet.
+The write path (`0x05`) remains `decompiled` only.
 
 ### DANGER — factory reset (`0x11`)
 
@@ -372,23 +432,31 @@ LED-map entry.
 
 ## Open questions
 
-- Confirm `0x82` (Psd at reply bytes 8–13, model at byte 13) and `0x08`
-  on a wired F75, and capture the exact reply bytes for a test fixture.
-  Every `decompiled` row above still needs that wired confirmation.
+- `0x82` is `confirmed` (Psd at reply bytes 8–13, model at byte 13;
+  exact reply bytes in `research/f75-wired-readback.md`). `0x08` on a
+  wired F75 is still `related`/`decompiled` only — the readback above
+  sent no write, so every write row still needs its own confirmation
+  before it is sent.
 - Whether a direct-mode enable sequence (small reports on other report
   IDs, claimed by the F87-derived reference) is needed on the F75, or
   plain `0x08` frames suffice as in OpenRGB and SignalRGB.
-- The config region on a real wired F75: whether the `decompiled`
-  128-byte block (slots at `0x3a`) matches the wire there, its
-  effect numbering, and whether writes persist across power cycles.
-- The colour/palette tables on a real wired F75, and which
-  effect-select value displays the per-key colours.
-- The matrix on the F75 wired path: 504- vs 512-byte reply, locked
-  F-row slots, and whether the OEM footer (bytes 508–511) is stored.
-- Macros over wired USB: format is `decompiled`, unobserved on a device;
-  knob entry 84 behaviour, polling rate (no OEM F75 setting exists),
-  and the sleep timer (wired row falls back to parser default lists)
-  all still need a wired capture/read-back.
+- The config region on a real wired F75: the 128-byte `0x84` read is
+  `confirmed` and decodes with the `decompiled` block layout (slots at
+  `0x3a`); whether writes (`0x04`) persist across power cycles is the
+  still-open write question.
+- The colour/palette *reads* (`0x86`, `0x8A`) are `confirmed` on a
+  wired F75; which effect-select value displays the per-key colours
+  after a write is still open.
+- The matrix *read* on the F75 wired path is `confirmed`: 504-byte
+  replies for both layers, and a 512-byte sub-0 reply carrying the
+  `00 00 5a a5` footer at 508..512. Locked F-row slots on the wired
+  write path are still open.
+- Macros over wired USB: the `0x85` read framing is `confirmed`
+  (8 pages, empty store read back all zero); a nonzero macro record
+  and the format on the wire are still `decompiled` only. Knob entry
+  84 behaviour, polling rate (no OEM F75 setting exists), and the
+  sleep timer (wired row falls back to parser default lists) all
+  still need a wired capture/read-back.
 - The `0x11` reset payload byte value — documented only so it is never
   sent; do not probe it.
 - The other collections on interface 1, and the `0xFF04` report `0x06`
@@ -398,6 +466,9 @@ LED-map entry.
 
 Facts only; all code in this repo is written from scratch.
 
+- Real F75 wired read-only readback: `research/f75-wired-readback.md`
+  (USB `258a:010c` / `bcdDevice` `1100`; `0x82`, `0x83`, `0x84`, `0x85`,
+  `0x86`, `0x8A` reads; no write command sent).
 - OpenRGB merge request !3062, `SinowealthKeyboard10cController` (detect,
   direct frame, F75/F99 device tables). GPL-2.0-or-later.
 - OpenRGB `Controllers/SinowealthController` sibling controllers
