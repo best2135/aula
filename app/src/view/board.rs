@@ -94,7 +94,8 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
             });
             (true, bound, ours)
         }
-        _ => (false, false, false),
+        Tab::Device => (true, false, false),
+        Tab::Lighting => (false, false, false),
     };
     let w = key.w * u - INSET * 2.0;
     let h = key.h * u - INSET * 2.0;
@@ -147,15 +148,54 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
         )
         .center()
         .on_press(move |app: &mut App| app.send(Event::SelectKey(index)))
+        .child(tested_glow(app, index, w, h))
         .child(
             text(label.clone())
                 .key("legend")
                 .max_w(w - 8.0)
                 .truncate()
                 .font(legend_style(&label, u))
-                .color(legend)
+                .color(device_legend(app, index).unwrap_or(legend))
                 .a11y_hidden(),
         )
+}
+
+/// The legend over the key test's fills: dark on a held key, light on
+/// a tested one so it reads over the orange.
+fn device_legend(app: &App, index: usize) -> Option<Color> {
+    if held(app, index) {
+        Some(theme::ink())
+    } else if app.studio.tab == Tab::Device && app.studio.key_test.counts[index] > 0 {
+        Some(theme::text())
+    } else {
+        None
+    }
+}
+
+fn held(app: &App, index: usize) -> bool {
+    app.studio.tab == Tab::Device && app.studio.key_test.down.get(index) == Some(&true)
+}
+
+/// On the Device tab, a held key turns white and a tested key warms
+/// with how often it was pressed, relative to the most pressed key.
+fn tested_glow(app: &App, index: usize, w: f32, h: f32) -> El {
+    let t = &app.studio.key_test;
+    let count = t.counts.get(index).copied().unwrap_or(0);
+    let fill = if app.studio.tab != Tab::Device {
+        theme::accent().alpha(0.0)
+    } else if held(app, index) {
+        theme::text()
+    } else if count > 0 {
+        let heat = count as f32 / t.most().max(1) as f32;
+        theme::accent().alpha(0.14 + 0.36 * heat)
+    } else {
+        theme::accent().alpha(0.0)
+    };
+    el().key("tested")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .radius(7.0)
+        .fill(fill)
 }
 
 fn knob(u: f32) -> Option<El> {

@@ -521,6 +521,7 @@ version = "0.0.1"
 dependencies = [
  "aula-engine",
  "aula-fx",
+ "aula-hid",
  "aula-proto",
  "rune",
  "rune-kit",

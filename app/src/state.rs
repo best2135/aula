@@ -9,6 +9,7 @@ use aula_proto::{F75_ANSI, KeyAction, Layer, Rgb};
 use rune::TextEdit;
 use rune_kit::Hsv;
 
+use crate::device::{Facts, KeyTest};
 use crate::keys::{Keys, KeysEvent};
 use crate::macros::{Macros, MacrosEvent, Mode};
 
@@ -87,6 +88,14 @@ pub enum Event {
     SelectKey(usize),
     Keys(KeysEvent),
     Macros(MacrosEvent),
+    /// What the engine now knows about the keyboard.
+    EngineFacts(Facts),
+    /// A key pressed or released on the F75 itself, by HID usage.
+    F75Key {
+        usage: u8,
+        down: bool,
+    },
+    ResetKeyTest,
 }
 
 pub struct Studio {
@@ -106,6 +115,8 @@ pub struct Studio {
     pub selected_key: Option<usize>,
     pub keys: Keys,
     pub macros: Macros,
+    pub facts: Facts,
+    pub key_test: KeyTest,
     /// Renders the preview when no engine frames arrive.
     local: aula_fx::Engine,
     local_keys: Vec<aula_fx::KeyPos>,
@@ -143,6 +154,8 @@ impl Default for Studio {
             selected_key: None,
             keys: Keys::default(),
             macros: Macros::default(),
+            facts: Facts::default(),
+            key_test: KeyTest::default(),
             local: aula_fx::Engine::new(effect),
             local_keys,
         };
@@ -283,6 +296,9 @@ impl Studio {
                 let fix = self.macros.step(e);
                 self.keys.fix_macros(fix);
             }
+            Event::EngineFacts(facts) => self.facts = facts,
+            Event::F75Key { usage, down } => self.key_test.key(usage, down),
+            Event::ResetKeyTest => self.key_test = KeyTest::default(),
         }
         cmds
     }

@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 mod board;
+mod device;
 mod header;
 mod keys;
 mod lighting;
@@ -36,16 +37,12 @@ fn stage(app: &App, cx: &mut Cx<App>) -> El {
         .child(board::board(app, unit))
 }
 
-fn not_yet(tab: Tab) -> El {
-    ui::section("soon", tab.label()).child(ui::note("soon-note", "Not built yet."))
-}
-
 fn panel(app: &App) -> El {
     let content = match app.studio.tab {
         Tab::Lighting => lighting::panel(app),
         Tab::Keys => keys::panel(app),
         Tab::Macros => macros::panel(app),
-        tab => not_yet(tab),
+        Tab::Device => device::panel(app),
     };
     col()
         .key("panel")

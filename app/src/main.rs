@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod device;
 mod keys;
 mod live;
 mod macros;
@@ -53,17 +54,25 @@ fn poll(app: &mut App, t: f64, _tx: &mut Tx) -> bool {
     };
     let link = live.link();
     let frame = live.take_frame();
-    let link_changed = link != app.studio.link;
-    if link_changed {
+    let keys = live.take_keys();
+    let facts = live.facts();
+    let mut changed = !keys.is_empty();
+    if link != app.studio.link {
         app.send(Event::EngineLink(link));
+        changed = true;
     }
-    match frame {
-        Some(colors) => {
-            app.send(Event::EngineFrame(colors));
-            true
-        }
-        None => link_changed,
+    if facts != app.studio.facts {
+        app.send(Event::EngineFacts(facts));
+        changed = true;
     }
+    for (usage, down) in keys {
+        app.send(Event::F75Key { usage, down });
+    }
+    if let Some(colors) = frame {
+        app.send(Event::EngineFrame(colors));
+        changed = true;
+    }
+    changed
 }
 
 fn select_effect(id: &str) -> impl Fn(&mut App) + use<> {
@@ -112,6 +121,32 @@ fn macros_recorded(app: &mut App) {
     app.send(Event::Macros(MacrosEvent::Select(0)));
 }
 
+/// The Device tab connected over the receiver, after some typing, with
+/// Shift held.
+fn device_tested(app: &mut App) {
+    app.send(Event::SelectTab(state::Tab::Device));
+    app.send(Event::EngineLink(state::Link::Live));
+    app.send(Event::EngineFacts(device::Facts {
+        model: Some("AULA F75".to_owned()),
+        firmware: Some("1.02".to_owned()),
+        transport: Some("2.4 GHz receiver"),
+        battery: Some(85),
+    }));
+    // "the quick brown fox", with extra presses on e and space.
+    let usages = [
+        0x17, 0x0b, 0x08, 0x2c, 0x14, 0x18, 0x0c, 0x06, 0x0e, 0x2c, 0x05, 0x15, 0x12, 0x1a, 0x11,
+        0x2c, 0x09, 0x12, 0x1b, 0x08, 0x08, 0x2c, 0x2c, 0x2a,
+    ];
+    for usage in usages {
+        app.send(Event::F75Key { usage, down: true });
+        app.send(Event::F75Key { usage, down: false });
+    }
+    app.send(Event::F75Key {
+        usage: 0xe1,
+        down: true,
+    });
+}
+
 fn main() {
     rune::run(AppSpec {
         setup: Some(setup),
@@ -128,6 +163,8 @@ fn main() {
             ("keys-remapped", keys_remapped),
             ("macros", |a| a.send(Event::SelectTab(state::Tab::Macros))),
             ("macros-recorded", macros_recorded),
+            ("device", |a| a.send(Event::SelectTab(state::Tab::Device))),
+            ("device-tested", device_tested),
         ],
         ..AppSpec::new("Aula Studio", (1440.0, 900.0), App::default, view::view)
     });

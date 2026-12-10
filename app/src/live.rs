@@ -7,16 +7,37 @@
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use aula_engine::{Config, EngineHandle, FrameSnapshot, State};
+use std::sync::mpsc::Receiver;
+
+use aula_engine::{Config, DeviceInfo, EngineHandle, FrameSnapshot, State, TimedKeyEvent};
 use aula_fx::Effect;
-use aula_proto::{F75_ANSI, Rgb};
+use aula_hid::Transport;
+use aula_proto::{F75_ANSI, Model, Rgb};
 use rune::Waker;
 
+use crate::device::Facts;
 use crate::state::{Cmd, Link};
 
 pub struct Live {
     engine: EngineHandle,
     latest: Arc<Mutex<Option<Vec<Rgb>>>>,
+    keys: Receiver<TimedKeyEvent>,
+}
+
+fn facts(info: DeviceInfo) -> Facts {
+    Facts {
+        model: info.model.map(|m| match m {
+            Model::F75 => "AULA F75".to_owned(),
+            Model::F99 => "AULA F99".to_owned(),
+            Model::Unknown(id) => format!("Unknown model 0x{id:02x}"),
+        }),
+        firmware: info.firmware.map(|f| f.to_string()),
+        transport: info.transport.map(|t| match t {
+            Transport::Dongle => "2.4 GHz receiver",
+            Transport::Wired => "USB cable",
+        }),
+        battery: info.battery,
+    }
 }
 
 /// One frame, reordered to match `F75_ANSI.keys`.
@@ -35,6 +56,7 @@ impl Live {
             brightness,
             ..Config::default()
         });
+        let keys = engine.subscribe_keys();
         let latest = Arc::new(Mutex::new(None));
         let frames = engine.subscribe_frames();
         let slot = Arc::clone(&latest);
@@ -47,7 +69,11 @@ impl Live {
                 wake();
             }
         });
-        Live { engine, latest }
+        Live {
+            engine,
+            latest,
+            keys,
+        }
     }
 
     pub fn apply(&self, cmds: Vec<Cmd>) {
@@ -62,6 +88,16 @@ impl Live {
 
     pub fn take_frame(&self) -> Option<Vec<Rgb>> {
         self.latest.lock().ok().and_then(|mut s| s.take())
+    }
+
+    /// Key presses read from the F75 since the last call, as
+    /// `(usage, down)`.
+    pub fn take_keys(&self) -> Vec<(u8, bool)> {
+        self.keys.try_iter().map(|e| (e.usage, e.down)).collect()
+    }
+
+    pub fn facts(&self) -> Facts {
+        facts(self.engine.device_info())
     }
 
     pub fn link(&self) -> Link {
