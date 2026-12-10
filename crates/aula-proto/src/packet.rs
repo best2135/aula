@@ -15,6 +15,8 @@ pub enum Command {
     SetMatrix,
     /// Set the per-key color table.
     SetColors,
+    /// Set the macro buffer.
+    SetMacro,
     /// Set the LED settings block.
     SetLed,
     /// Ask for the model ID. The reply carries it at byte 10.
@@ -29,6 +31,8 @@ pub enum Command {
     GetMatrix,
     /// Get the per-key color table: `SetColors | 0x40`.
     GetColors,
+    /// Get the macro buffer: `SetMacro | 0x40`.
+    GetMacro,
     /// Get the LED settings block: `SetLed | 0x40`.
     GetLed,
     /// Get the RGB palette table: `SetRgbTable | 0x40`.
@@ -46,6 +50,7 @@ impl Command {
         match self {
             Command::SetMatrix => 0x01,
             Command::SetColors => 0x02,
+            Command::SetMacro => 0x03,
             Command::SetLed => 0x04,
             Command::ModelId => 0x05,
             Command::Online => 0x07,
@@ -53,6 +58,7 @@ impl Command {
             Command::Event => 0x0a,
             Command::GetMatrix => 0x41,
             Command::GetColors => 0x42,
+            Command::GetMacro => 0x43,
             Command::GetLed => 0x44,
             Command::GetRgbTable => 0x49,
             Command::GetStatus => 0x4a,
@@ -65,6 +71,7 @@ impl Command {
         match b {
             0x01 => Command::SetMatrix,
             0x02 => Command::SetColors,
+            0x03 => Command::SetMacro,
             0x04 => Command::SetLed,
             0x05 => Command::ModelId,
             0x07 => Command::Online,
@@ -72,6 +79,7 @@ impl Command {
             0x0a => Command::Event,
             0x41 => Command::GetMatrix,
             0x42 => Command::GetColors,
+            0x43 => Command::GetMacro,
             0x44 => Command::GetLed,
             0x49 => Command::GetRgbTable,
             0x4a => Command::GetStatus,
@@ -85,6 +93,7 @@ impl Command {
         match self {
             Command::SetMatrix => Some(Command::GetMatrix),
             Command::SetColors => Some(Command::GetColors),
+            Command::SetMacro => Some(Command::GetMacro),
             Command::SetLed => Some(Command::GetLed),
             Command::SetRgbTable => Some(Command::GetRgbTable),
             _ => None,
@@ -95,7 +104,11 @@ impl Command {
     pub fn is_get(self) -> bool {
         matches!(
             self,
-            Command::GetMatrix | Command::GetColors | Command::GetLed | Command::GetRgbTable
+            Command::GetMatrix
+                | Command::GetColors
+                | Command::GetMacro
+                | Command::GetLed
+                | Command::GetRgbTable
         )
     }
 }

@@ -32,6 +32,7 @@ fn every_named_command_byte_round_trips() {
     let named = [
         (Command::SetMatrix, 0x01),
         (Command::SetColors, 0x02),
+        (Command::SetMacro, 0x03),
         (Command::SetLed, 0x04),
         (Command::ModelId, 0x05),
         (Command::Online, 0x07),
@@ -39,6 +40,7 @@ fn every_named_command_byte_round_trips() {
         (Command::Event, 0x0a),
         (Command::GetMatrix, 0x41),
         (Command::GetColors, 0x42),
+        (Command::GetMacro, 0x43),
         (Command::GetLed, 0x44),
         (Command::GetRgbTable, 0x49),
         (Command::GetStatus, 0x4a),
@@ -50,12 +52,13 @@ fn every_named_command_byte_round_trips() {
         assert_eq!(Command::from_byte(byte).byte(), byte);
     }
     // Unnamed bytes keep their value.
-    assert_eq!(Command::from_byte(0x03), Command::Other(0x03));
-    assert_eq!(Command::Other(0x03).byte(), 0x03);
+    assert_eq!(Command::from_byte(0x7f), Command::Other(0x7f));
+    assert_eq!(Command::Other(0x7f).byte(), 0x7f);
     // Set/get pairs differ only in bit 6.
     for set in [
         Command::SetMatrix,
         Command::SetColors,
+        Command::SetMacro,
         Command::SetLed,
         Command::SetRgbTable,
     ] {
