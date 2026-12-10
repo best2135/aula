@@ -71,9 +71,10 @@ the F75 wired path the `decompiled` header wins.
 
 For the direct command (`0x08`) the header is constant across the `010c`
 family: `06 08 00 00 01 00 7a 01`, then one `R G B` triplet per LED slot
-from offset 8, in LED-index order (`related`). Slots are sparse: the F75
-uses LED indexes 0–89 with gaps, and the length word `0x017A` (378 = 126
-slots × 3) is a family constant, larger than the F75's 80 LEDs.
+from offset 8, in LED-index order (`confirmed` on a real F75 wired;
+family shape `related`). Slots are sparse: the F75 uses LED indexes
+0–89 with gaps, and the length word `0x017A` (378 = 126 slots × 3) is
+a family constant, larger than the F75's 80 LEDs.
 
 For detection (`0x82`) the request is
 `06 82 01 00 01 00 06 00` padded with zeros to 520 bytes (`confirmed`
@@ -110,7 +111,7 @@ no config data (`inferred`, from the F87-derived reference below).
 | `0x85` | GetMacro | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
 | `0x06` | SetGame — per-key colors (sub = arg) | host to keyboard | `decompiled`. **Not** the dongle reset: wired `0x06` is a colour write; the dongle's `0x06` reset applies only through the wireless delegate |
 | `0x86` | GetGame — per-key colors (sub = arg) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
-| `0x08` | SetRealData — direct per-LED RGB stream (realtime write) | host to keyboard | `related` header; OEM slot `decompiled` |
+| `0x08` | SetRealData — direct per-LED RGB stream (realtime write) | host to keyboard | `confirmed` (plain `0x08` frames drive all keys at 30 fps and auto-revert when stopped); OEM slot `decompiled` |
 | `0x88` | GetRealData — **read** | host to keyboard, then GET | `decompiled`. Wired `0x88` is a read request, the opposite direction from dongle `0x88` realtime writes; do not merge the two meanings |
 | `0x0A` | SetLedRgbTab — RGB palette write (sub 0) | host to keyboard | `decompiled` |
 | `0x8A` | GetLedRgbTab / GetRgbTab — RGB palette read (490 bytes) | host to keyboard, then GET | `confirmed` read (`research/f75-wired-readback.md`); OEM cmd `decompiled` |
@@ -191,6 +192,11 @@ Psd[5] are all zero.
 stop arriving: the OpenRGB driver resends the last frame whenever more
 than one second has passed since the previous send, and SignalRGB simply
 re-renders continuously (`related`). A one-shot frame does not persist.
+
+`confirmed` on a real wired F75: plain `0x08` frames animate smoothly at
+30 fps (118 reports over 4 s, 0 send errors), require no separate
+direct-mode enable sequence, and a single frame flashes briefly then
+auto-reverts to the onboard effect.
 
 `decompiled` ([oem/lighting.md](oem/lighting.md)): the OEM wired
 `SetRealData` (`FUN_0048c6e0`) always uses cmd `0x08` sub 0 — the
@@ -433,13 +439,12 @@ LED-map entry.
 ## Open questions
 
 - `0x82` is `confirmed` (Psd at reply bytes 8–13, model at byte 13;
-  exact reply bytes in `research/f75-wired-readback.md`). `0x08` on a
-  wired F75 is still `related`/`decompiled` only — the readback above
-  sent no write, so every write row still needs its own confirmation
-  before it is sent.
-- Whether a direct-mode enable sequence (small reports on other report
-  IDs, claimed by the F87-derived reference) is needed on the F75, or
-  plain `0x08` frames suffice as in OpenRGB and SignalRGB.
+  exact reply bytes in `research/f75-wired-readback.md`). Volatile direct
+  streaming (`0x08`) is `confirmed` (plain `0x08` frames suffice with no
+  separate enable sequence, animate at 30 fps, and auto-revert to the
+  onboard effect when streaming stops); persistent flash write rows
+  (`0x03`, `0x04`, `0x05`, `0x06`, `0x0A`) remain `decompiled` only and
+  still need confirmation before sending.
 - The config region on a real wired F75: the 128-byte `0x84` read is
   `confirmed` and decodes with the `decompiled` block layout (slots at
   `0x3a`); whether writes (`0x04`) persist across power cycles is the
