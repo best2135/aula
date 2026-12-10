@@ -1,4 +1,5 @@
 mod parse;
+mod profiles;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -123,6 +124,14 @@ enum Command {
         /// Write to this file instead of stdout.
         #[arg(long = "out")]
         out: Option<PathBuf>,
+    },
+    /// Manage locally stored profiles.
+    Profile {
+        /// Store directory (defaults to the aula data directory).
+        #[arg(long = "dir")]
+        dir: Option<PathBuf>,
+        #[command(subcommand)]
+        command: profiles::ProfileCommand,
     },
 }
 
@@ -642,5 +651,6 @@ fn run(command: Command) -> Result<(), RunError> {
         Command::Colors { group, all } => run_colors(group, all),
         Command::Palette => run_palette(),
         Command::Dump { name, out } => run_dump(name, out),
+        Command::Profile { dir, command } => profiles::run(dir, command).map_err(RunError::from),
     }
 }
