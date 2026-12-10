@@ -1,58 +1,76 @@
-//! The studio's palette. A near-black room so the keyboard's light is
-//! the brightest thing on screen, and one magenta accent from the app icon.
+//! The studio's palette: near-black, white hairlines, one signal orange
+//! for live, record and selection. Every other color comes from the
+//! keyboard's LEDs.
 
 use aula_proto::Rgb;
-use rune::{Color, TextStyle, oklch, oklcha};
+use rune::{Color, TextStyle};
+
+fn hex(s: &str) -> Color {
+    rune::color::hex(s).unwrap_or(Color::WHITE)
+}
 
 pub fn bg() -> Color {
-    oklch(0.13, 0.008, 270.0)
+    hex("#070708")
 }
-
-pub fn rail() -> Color {
-    oklch(0.155, 0.009, 270.0)
-}
-
 pub fn panel() -> Color {
-    oklch(0.165, 0.01, 270.0)
+    hex("#0B0B0D")
 }
-
+pub fn field() -> Color {
+    hex("#0E0E11")
+}
 pub fn raised() -> Color {
-    oklch(0.205, 0.012, 270.0)
+    hex("#141418")
 }
-
-pub fn hairline() -> Color {
-    oklcha(1.0, 0.0, 0.0, 0.07)
-}
-
 pub fn text() -> Color {
-    oklch(0.95, 0.005, 270.0)
+    hex("#F2F2F2")
 }
-
+pub fn soft() -> Color {
+    hex("#C8C8CE")
+}
 pub fn muted() -> Color {
-    oklch(0.66, 0.015, 270.0)
+    hex("#9A9AA4")
 }
-
-pub fn faint() -> Color {
-    oklch(0.48, 0.015, 270.0)
+pub fn dim() -> Color {
+    hex("#6A6A74")
 }
-
+pub fn ink() -> Color {
+    hex("#0A0A0B")
+}
 pub fn accent() -> Color {
-    oklch(0.66, 0.25, 328.0)
+    hex("#FF5B2E")
 }
-
-pub fn live() -> Color {
-    oklch(0.78, 0.17, 152.0)
+pub fn accent_soft() -> Color {
+    hex("#FF9A7A")
 }
-
 pub fn warn() -> Color {
-    oklch(0.8, 0.15, 75.0)
+    hex("#FFB020")
 }
 
-pub const DISPLAY: TextStyle = TextStyle::new(22.0, 650.0);
-pub const HEADING: TextStyle = TextStyle::new(15.0, 620.0);
-pub const BODY: TextStyle = TextStyle::new(13.0, 420.0);
-pub const SMALL: TextStyle = TextStyle::new(11.5, 520.0);
-pub const OVERLINE: TextStyle = TextStyle::new(10.5, 650.0);
+pub fn line() -> Color {
+    Color::WHITE.alpha(0.06)
+}
+
+pub fn edge() -> Color {
+    Color::WHITE.alpha(0.12)
+}
+
+pub fn wash() -> Color {
+    Color::WHITE.alpha(0.03)
+}
+
+pub fn hover() -> Color {
+    Color::WHITE.alpha(0.06)
+}
+
+pub const TABULAR: &str = "tnum";
+
+pub const WORDMARK: TextStyle = TextStyle::new(15.0, 600.0);
+pub const TAB: TextStyle = TextStyle::new(14.5, 500.0);
+pub const TITLE: TextStyle = TextStyle::new(20.0, 600.0);
+pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
+pub const LABEL: TextStyle = TextStyle::new(13.0, 500.0);
+pub const SMALL: TextStyle = TextStyle::new(12.5, 500.0).features(TABULAR);
+pub const OVERLINE: TextStyle = TextStyle::new(11.5, 600.0).tracking(0.7);
 
 fn decode(c: u8) -> f32 {
     let v = f32::from(c) / 255.0;
@@ -73,23 +91,13 @@ pub fn led(c: Rgb) -> Color {
     }
 }
 
-/// Mean of a set of key colors, for the light the board throws on the room.
-pub fn mean(colors: &[Rgb]) -> Color {
-    if colors.is_empty() {
-        return Color::BLACK;
-    }
-    let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
-    for c in colors {
-        let l = led(*c);
-        r += l.r;
-        g += l.g;
-        b += l.b;
-    }
-    let n = colors.len() as f32;
-    Color {
-        r: r / n,
-        g: g / n,
-        b: b / n,
-        a: 1.0,
-    }
+/// Rune's kit controls (sliders, switches, the color picker) in this
+/// palette: white fills, orange focus.
+pub fn kit() -> rune_kit::Kit {
+    let mut k = rune_kit::Kit::neutral(true);
+    k.c.bg_accent = text();
+    k.c.text_accent = text();
+    k.c.icon_accent = text();
+    k.c.border_focus = accent();
+    k
 }

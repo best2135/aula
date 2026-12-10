@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod keys;
 mod live;
 mod state;
 mod view;
@@ -69,17 +70,34 @@ fn select_effect(id: &str) -> impl Fn(&mut App) + use<> {
     move |app: &mut App| app.send(Event::SelectEffect(index))
 }
 
+/// The Keys tab with M remapped to P and still selected, and Caps Lock
+/// remapped to Esc.
+fn keys_remapped(app: &mut App) {
+    use aula_proto::{F75_ANSI, KeyAction, KeyId};
+    use keys::KeysEvent;
+    let at = |id| F75_ANSI.keys.iter().position(|k| k.id == id).unwrap_or(0);
+    app.send(Event::SelectTab(state::Tab::Keys));
+    app.send(Event::SelectKey(at(KeyId::CapsLock)));
+    app.send(Event::Keys(KeysEvent::Assign(KeyAction::keyboard(0x29))));
+    app.send(Event::SelectKey(at(KeyId::M)));
+    app.send(Event::Keys(KeysEvent::Assign(KeyAction::keyboard(0x13))));
+}
+
 fn main() {
     rune::run(AppSpec {
         setup: Some(setup),
         poll: Some(poll),
         min_size: Some((1180.0, 720.0)),
+        fonts: &[include_bytes!("../assets/fonts/InstrumentSans.ttf")],
+        families: ("Instrument Sans", "ui-monospace"),
         scenes: &[
             ("default", |_| {}),
             ("rainbow", |a| select_effect("rainbow_wave")(a)),
             ("static", |a| select_effect("static")(a)),
             ("starlight", |a| select_effect("starlight")(a)),
+            ("keys", |a| a.send(Event::SelectTab(state::Tab::Keys))),
+            ("keys-remapped", keys_remapped),
         ],
-        ..AppSpec::new("Aula", (1360.0, 820.0), App::default, view::view)
+        ..AppSpec::new("Aula Studio", (1440.0, 900.0), App::default, view::view)
     });
 }

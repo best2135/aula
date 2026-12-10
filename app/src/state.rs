@@ -9,38 +9,31 @@ use aula_proto::{F75_ANSI, Rgb};
 use rune::TextEdit;
 use rune_kit::Hsv;
 
+use crate::keys::{Keys, KeysEvent};
+
 #[cfg(test)]
 #[path = "state_tests.rs"]
 mod tests;
 
-/// A sidebar section.
+/// A top-bar tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
+pub enum Tab {
     Lighting,
     Keys,
     Macros,
     Device,
 }
 
-impl Section {
-    pub const ALL: [Section; 4] = [
-        Section::Lighting,
-        Section::Keys,
-        Section::Macros,
-        Section::Device,
-    ];
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::Lighting, Tab::Keys, Tab::Macros, Tab::Device];
 
     pub fn label(self) -> &'static str {
         match self {
-            Section::Lighting => "Lighting",
-            Section::Keys => "Keys",
-            Section::Macros => "Macros",
-            Section::Device => "Device",
+            Tab::Lighting => "Lighting",
+            Tab::Keys => "Keys",
+            Tab::Macros => "Macros",
+            Tab::Device => "Device",
         }
-    }
-
-    pub fn available(self) -> bool {
-        matches!(self, Section::Lighting)
     }
 }
 
@@ -80,7 +73,7 @@ pub enum Cmd {
 pub enum Event {
     /// Clock seconds since start; drives the local preview.
     Tick(f32),
-    SelectSection(Section),
+    SelectTab(Tab),
     SelectEffect(usize),
     SetParam(&'static str, ParamValue),
     /// Which color parameter the picker edits.
@@ -91,10 +84,11 @@ pub enum Event {
     EngineFrame(Vec<Rgb>),
     EngineLink(Link),
     SelectKey(usize),
+    Keys(KeysEvent),
 }
 
 pub struct Studio {
-    pub section: Section,
+    pub tab: Tab,
     pub link: Link,
     /// Index into [`SPECS`].
     pub effect_index: usize,
@@ -108,6 +102,7 @@ pub struct Studio {
     /// Current color of every key, in `F75_ANSI.keys` order.
     pub colors: Vec<Rgb>,
     pub selected_key: Option<usize>,
+    pub keys: Keys,
     /// Renders the preview when no engine frames arrive.
     local: aula_fx::Engine,
     local_keys: Vec<aula_fx::KeyPos>,
@@ -133,7 +128,7 @@ impl Default for Studio {
             })
             .collect();
         let mut s = Studio {
-            section: Section::Lighting,
+            tab: Tab::Lighting,
             link: Link::Preview,
             effect_index,
             effect: effect.clone(),
@@ -143,6 +138,7 @@ impl Default for Studio {
             picker_hex: TextEdit::new("#ffffff"),
             colors: vec![Rgb::default(); F75_ANSI.keys.len()],
             selected_key: None,
+            keys: Keys::default(),
             local: aula_fx::Engine::new(effect),
             local_keys,
         };
@@ -200,10 +196,9 @@ impl Studio {
                     self.local.render(&self.local_keys, t, &mut self.colors);
                 }
             }
-            Event::SelectSection(section) => {
-                if section.available() {
-                    self.section = section;
-                }
+            Event::SelectTab(tab) => {
+                self.tab = tab;
+                self.keys.listening = false;
             }
             Event::SelectEffect(index) => {
                 if index < SPECS.len() && index != self.effect_index {
@@ -239,7 +234,9 @@ impl Studio {
             Event::EngineLink(link) => self.link = link,
             Event::SelectKey(i) => {
                 self.selected_key = (self.selected_key != Some(i)).then_some(i);
+                self.keys.listening = false;
             }
+            Event::Keys(e) => self.keys.step(e, self.selected_key),
         }
         cmds
     }

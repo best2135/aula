@@ -1,22 +1,20 @@
 //! The F75 drawn from its real layout, lit by the current frame.
 //!
-//! Keycaps stay dark, as on the real board. Each key's LED shows as a glow
-//! under the cap and as light through its legend, and the whole frame
-//! throws a soft spill of color onto the surface behind the board.
+//! A flat top-down board. Keycaps stay dark, as on the real board; each
+//! key's LED shows as a glow under the cap and as light through its
+//! legend.
 
 use aula_proto::{F75_ANSI, Key, Rgb};
 use rune::{Color, El, Shadow, el, oklch, oklcha, text};
 
 use super::theme;
 use crate::App;
-use crate::state::Event;
+use crate::state::{Event, Tab};
 
 /// Space between neighbouring caps, split around each key.
 const INSET: f32 = 2.5;
 /// Case padding around the key field.
 const PAD: f32 = 20.0;
-/// How far the light spill reaches past the case.
-const SPILL: f32 = 70.0;
 /// Key unit used before the stage has been measured.
 pub const DEFAULT_UNIT: f32 = 44.0;
 
@@ -52,12 +50,25 @@ fn intensity(c: Rgb) -> f32 {
 }
 
 fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
-    let selected = app.studio.selected_key == Some(index);
+    let editing = app.studio.tab == Tab::Keys;
+    let selected = editing && app.studio.selected_key == Some(index);
     let w = key.w * u - INSET * 2.0;
     let h = key.h * u - INSET * 2.0;
     let light = theme::led(color);
     let on = intensity(color);
-    let legend = oklch(0.42, 0.01, 270.0).mix(light.mix(Color::WHITE, 0.35), on.powf(0.6));
+    let keys = &app.studio.keys;
+    let remapped = editing && keys.is_remapped(keys.layer, key.led);
+    let (label, legend) = if remapped {
+        (
+            keys.action(keys.layer, key.led).display_name(),
+            theme::accent_soft(),
+        )
+    } else {
+        (
+            key.label.to_owned(),
+            oklch(0.42, 0.01, 270.0).mix(light.mix(Color::WHITE, 0.35), on.powf(0.6)),
+        )
+    };
 
     el().key(format!("key-{index}"))
         .role("button")
@@ -82,16 +93,16 @@ fn keycap(app: &App, u: f32, index: usize, key: &Key, color: Rgb) -> El {
             ..Shadow::default()
         })
         .outline(
-            if selected { 1.5 } else { 0.0 },
+            if selected { 2.0 } else { 0.0 },
             2.0,
-            theme::text().alpha(if selected { 0.85 } else { 0.0 }),
+            theme::accent().alpha(if selected { 1.0 } else { 0.0 }),
         )
         .center()
         .on_press(move |app: &mut App| app.send(Event::SelectKey(index)))
         .child(
-            text(key.label)
+            text(label.clone())
                 .key("legend")
-                .font(legend_style(key.label, w, u))
+                .font(legend_style(&label, w, u))
                 .color(legend)
                 .a11y_hidden(),
         )
@@ -131,46 +142,6 @@ fn knob(u: f32) -> Option<El> {
     )
 }
 
-/// Three pools of the frame's light on the surface below the board: the
-/// left, middle and right thirds, so a wave reads as moving color.
-fn spill(colors: &[Rgb], w: f32, h: f32) -> El {
-    let third = |lo: f32, hi: f32| -> Vec<Rgb> {
-        F75_ANSI
-            .keys
-            .iter()
-            .zip(colors)
-            .filter(|(k, _)| {
-                let cx = (k.x + k.w / 2.0) / F75_ANSI.width;
-                cx >= lo && cx < hi
-            })
-            .map(|(_, c)| *c)
-            .collect()
-    };
-    let mut layer = el().key("spill").absolute(-SPILL, -SPILL).size(w, h);
-    for (i, (lo, hi)) in [(0.0, 0.34), (0.33, 0.67), (0.66, 1.01)]
-        .into_iter()
-        .enumerate()
-    {
-        let c = theme::mean(&third(lo, hi));
-        let cx = (lo + hi) / 2.0;
-        layer = layer.child(
-            el().key(format!("pool-{i}"))
-                .absolute(0.0, 0.0)
-                .size(w, h)
-                .radial_gradient(
-                    [0.12 + cx * 0.76, 0.54],
-                    [w * 0.3, h * 0.46],
-                    [
-                        (0.0, c.alpha(0.6)),
-                        (0.5, c.alpha(0.18)),
-                        (1.0, c.alpha(0.0)),
-                    ],
-                ),
-        );
-    }
-    layer
-}
-
 pub fn board(app: &App, u: f32) -> El {
     let (w, h) = board_size(u);
     let colors = &app.studio.colors;
@@ -197,9 +168,5 @@ pub fn board(app: &App, u: f32) -> El {
         case = case.child(k);
     }
 
-    // The spill hangs past the board on every side without taking layout room.
-    el().key("stage")
-        .size(w, h)
-        .child(spill(colors, w + SPILL * 2.0, h + SPILL * 2.0))
-        .child(case.absolute(0.0, 0.0))
+    case
 }

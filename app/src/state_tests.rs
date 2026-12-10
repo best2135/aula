@@ -9,17 +9,17 @@ fn index_of(id: &str) -> usize {
 #[test]
 fn opens_on_lighting_with_a_preview() {
     let s = Studio::default();
-    assert_eq!(s.section, Section::Lighting);
+    assert_eq!(s.tab, Tab::Lighting);
     assert_eq!(s.link, Link::Preview);
     assert_eq!(s.colors.len(), F75_ANSI.keys.len());
 }
 
 #[test]
-fn sections_that_are_not_built_cannot_be_opened() {
+fn every_tab_opens() {
     let mut s = Studio::default();
-    for section in [Section::Keys, Section::Macros, Section::Device] {
-        s.step(Event::SelectSection(section));
-        assert_eq!(s.section, Section::Lighting);
+    for tab in Tab::ALL {
+        s.step(Event::SelectTab(tab));
+        assert_eq!(s.tab, tab);
     }
 }
 
