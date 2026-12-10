@@ -6,11 +6,10 @@ use std::time::Duration;
 use aula_engine::{Config, EngineHandle, Stats};
 use aula_fx::{Effect, MASTER_PARAMS, ParamDescriptor, ParamValue, SPECS};
 use aula_hid::{Connection, DeviceInfo, Error, Transport, discover, find};
-use aula_proto::Command as ProtoCommand;
 use aula_proto::Effect as FirmwareEffect;
 use aula_proto::{
-    F75_ANSI, Keymap, LedBlock, Model, Packet, ReadEffect, ReadEvent, ReadState, Rgb, SleepTimer,
-    Status, model_query, per_key, read_step, solid, status_query,
+    F75_ANSI, LedBlock, Model, Packet, Rgb, SleepTimer, Status, model_query, per_key, solid,
+    status_query,
 };
 use clap::{Parser, Subcommand};
 
@@ -387,114 +386,22 @@ fn format_settings(block: &LedBlock) -> String {
     out
 }
 
-/// Reads the LED settings block with GET 0x44 and prints its named
-/// fields. Read-only: this never sends the 0x04 SET command.
+/// Reads the LED settings block (GET 0x44) via `aula-hid` and
+/// prints its named fields. Read-only: this never sends the 0x04
+/// SET command.
 fn run_settings() -> Result<(), RunError> {
     let conn = open_first()?;
     print_device(conn.info());
-    let (mut state, mut effects) = read_step(
-        ReadState::Idle,
-        ReadEvent::Start {
-            command: ProtoCommand::GetLed,
-            sub: 0,
-        },
-    );
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        for effect in std::mem::take(&mut effects) {
-            match effect {
-                ReadEffect::Send(packet) => conn.send(&packet).map_err(RunError::from)?,
-            }
-        }
-        match state {
-            ReadState::Done(bytes) => {
-                let block = LedBlock::parse(&bytes)
-                    .map_err(|err| format!("invalid LED settings block: {err:?}"))?;
-                print!("{}", format_settings(&block));
-                return Ok(());
-            }
-            ReadState::Failed(err) => {
-                return Err(format!("reading LED settings failed: {err:?}").into());
-            }
-            ReadState::Idle | ReadState::Awaiting { .. } => {}
-        }
-        let remaining = deadline
-            .checked_duration_since(std::time::Instant::now())
-            .ok_or_else(|| "timed out reading LED settings".to_string())?;
-        let wait = remaining.min(Duration::from_secs(1));
-        let event = match conn.recv(wait) {
-            Ok(packet) => ReadEvent::Reply(packet),
-            Err(Error::Timeout) => ReadEvent::Timeout,
-            Err(err) => return Err(RunError::from(err)),
-        };
-        (state, effects) = read_step(state, event);
-    }
-}
-
-/// Per-packet reply wait for one multi-packet read attempt, in
-/// milliseconds (as the source reads; `docs/protocol/wireless.md`).
-const READ_PACKET_TIMEOUT: Duration = Duration::from_millis(1000);
-/// Overall bound on one read, so stray packets cannot spin forever.
-const READ_OVERALL_TIMEOUT: Duration = Duration::from_secs(15);
-
-fn send_packets(effects: Vec<ReadEffect>) -> Vec<Packet> {
-    let mut packets = Vec::with_capacity(effects.len());
-    for effect in effects {
-        let ReadEffect::Send(packet) = effect;
-        packets.push(packet);
-    }
-    packets
-}
-
-/// Reads one multi-packet block by driving `aula_proto::read_step`:
-/// sends the step's request packet(s), feeds each reply (or a timeout)
-/// back in, and returns the reassembled payload. Read-only: the only
-/// packet ever sent here is the get request the step asks for.
-fn read_block(conn: &Connection, command: ProtoCommand, sub: u8) -> Result<Vec<u8>, RunError> {
-    let (mut state, effects) = read_step(ReadState::Idle, ReadEvent::Start { command, sub });
-    let mut queued: Vec<Packet> = send_packets(effects);
-    let deadline = std::time::Instant::now() + READ_OVERALL_TIMEOUT;
-    loop {
-        for packet in queued.drain(..) {
-            conn.send(&packet).map_err(RunError::from)?;
-        }
-        match state {
-            ReadState::Done(bytes) => return Ok(bytes),
-            ReadState::Failed(err) => {
-                return Err(
-                    format!("read of command 0x{:02x} failed: {err:?}", command.byte()).into(),
-                );
-            }
-            ReadState::Awaiting { .. } => {}
-            ReadState::Idle => {
-                return Err("read did not start".to_string().into());
-            }
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(format!(
-                "timed out reading command 0x{:02x} sub-mode {sub}",
-                command.byte()
-            )
-            .into());
-        }
-        let event = match conn.recv(READ_PACKET_TIMEOUT) {
-            Ok(packet) => ReadEvent::Reply(packet),
-            Err(Error::Timeout) => ReadEvent::Timeout,
-            Err(err) => return Err(RunError::from(err)),
-        };
-        let (next, effects) = read_step(state, event);
-        state = next;
-        queued = send_packets(effects);
-    }
+    let block = conn.read_led_block().map_err(RunError::from)?;
+    print!("{}", format_settings(&block));
+    Ok(())
 }
 
 fn run_keymap(layer_name: &str) -> Result<(), RunError> {
     let layer = parse::parse_layer(layer_name).map_err(RunError::from)?;
     let conn = open_first()?;
     print_device(conn.info());
-    let bytes = read_block(&conn, ProtoCommand::GetMatrix, layer.sub())?;
-    let keymap =
-        Keymap::parse(&bytes).map_err(|err| format!("invalid keymap layer bytes: {err:?}"))?;
+    let keymap = conn.read_keymap(layer).map_err(RunError::from)?;
     println!("layer {layer_name} ({} entries)", keymap.entries.len());
     for line in parse::format_keymap(&keymap) {
         println!("{line}");
