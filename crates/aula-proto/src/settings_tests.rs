@@ -378,3 +378,53 @@ fn rgb_table_round_trips() {
         Err(RgbTableError::Length(100))
     );
 }
+
+#[test]
+fn led_block_get_request_and_set_packets() {
+    let req = LedBlock::get_request();
+    assert_eq!(req.command(), Command::GetLed);
+    assert_eq!(req.command().byte(), 0x44);
+    assert_eq!(req.total(), 1);
+    assert_eq!(req.index(), 0);
+    assert_eq!(req.byte4(), 0);
+    let block = LedBlock::parse(&unhex(LED_HEX)).unwrap();
+    let packets = block.set_packets();
+    assert_eq!(packets.len(), 10);
+    let mut reassembled = Vec::new();
+    for (i, packet) in packets.iter().enumerate() {
+        assert_eq!(Packet::parse(packet.bytes()).unwrap(), *packet);
+        assert_eq!(packet.command(), Command::SetLed);
+        assert_eq!(packet.total(), 10);
+        assert_eq!(packet.index() as usize, i);
+        assert_eq!(packet.byte4() >> 4, 0);
+        let want_len = if i < 9 { 14 } else { 2 };
+        assert_eq!(packet.byte4() & 0x0f, want_len as u8);
+        reassembled.extend_from_slice(&packet.payload()[..want_len]);
+    }
+    assert_eq!(reassembled, block.encode());
+}
+
+#[test]
+fn rgb_table_get_request_and_set_packets() {
+    let req = RgbTable::get_request();
+    assert_eq!(req.command(), Command::GetRgbTable);
+    assert_eq!(req.command().byte(), 0x49);
+    assert_eq!(req.total(), 1);
+    assert_eq!(req.index(), 0);
+    assert_eq!(req.byte4(), 0);
+    let bytes = unhex(RGB_HEX);
+    let table = RgbTable::parse(&bytes).unwrap();
+    let packets = table.set_packets();
+    // 490 bytes at 14 bytes per packet.
+    assert_eq!(packets.len(), 35);
+    let mut reassembled = Vec::new();
+    for (i, packet) in packets.iter().enumerate() {
+        assert_eq!(Packet::parse(packet.bytes()).unwrap(), *packet);
+        assert_eq!(packet.command(), Command::SetRgbTable);
+        assert_eq!(packet.total(), 35);
+        assert_eq!(packet.index() as usize, i);
+        assert_eq!(packet.byte4(), 14);
+        reassembled.extend_from_slice(packet.payload());
+    }
+    assert_eq!(reassembled, bytes);
+}

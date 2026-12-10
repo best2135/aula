@@ -1,4 +1,8 @@
 use crate::lighting::Rgb;
+use crate::packet::Command;
+use crate::packet::Packet;
+use crate::transfer::get_request;
+use crate::transfer::write_packets;
 
 /// Byte offset of the debounce value in the LED settings block.
 pub const OFF_DEBOUNCE: usize = 0x03;
@@ -447,6 +451,18 @@ impl LedBlock {
         b
     }
 
+    /// The request packet that starts reading the LED block
+    /// (`Command::GetLed`, sub 0).
+    pub fn get_request() -> Packet {
+        get_request(Command::GetLed, 0)
+    }
+
+    /// The `Command::SetLed` packet sequence (sub 0) writing this
+    /// whole 128-byte block.
+    pub fn set_packets(&self) -> Vec<Packet> {
+        write_packets(Command::SetLed, 0, &self.encode())
+    }
+
     /// Sets the mode and the custom flag together, as the source does.
     pub fn set_mode(&mut self, mode: Effect) {
         self.mode = mode;
@@ -679,6 +695,18 @@ impl RgbTable {
         }
         b[RGB_PALETTES * 21..].copy_from_slice(&self.trailer);
         b
+    }
+
+    /// The request packet that starts reading the RGB table
+    /// (`Command::GetRgbTable`, sub 0).
+    pub fn get_request() -> Packet {
+        get_request(Command::GetRgbTable, 0)
+    }
+
+    /// The `Command::SetRgbTable` packet sequence (sub 0) writing
+    /// this whole 490-byte table (35 packets).
+    pub fn set_packets(&self) -> Vec<Packet> {
+        write_packets(Command::SetRgbTable, 0, &self.encode())
     }
 
     /// The palette for an effect slot: stored at `(slot + 1) * 21`.
