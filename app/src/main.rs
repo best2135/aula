@@ -125,16 +125,17 @@ fn macros_recorded(app: &mut App) {
     app.send(Event::Macros(MacrosEvent::Select(0)));
 }
 
-/// The Device tab connected over the receiver, after some typing, with
-/// Shift held.
+/// The Device tab on the USB cable, with the firmware version a real
+/// F75 reports there (`research/f75-wired-readback.md`), after some
+/// typing, with Shift held.
 fn device_tested(app: &mut App) {
     app.send(Event::SelectTab(state::Tab::Device));
     app.send(Event::EngineLink(state::Link::Live));
     app.send(Event::EngineFacts(device::Facts {
         model: Some("AULA F75".to_owned()),
-        firmware: Some("1.02".to_owned()),
-        transport: Some("2.4 GHz receiver"),
-        battery: Some(85),
+        firmware: Some("V11.0.0".to_owned()),
+        transport: Some("USB cable"),
+        battery: None,
     }));
     // "the quick brown fox", with extra presses on e and space.
     let usages = [

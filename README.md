@@ -25,15 +25,32 @@
 Aula is a Linux configurator for the AULA F75 keyboard. The vendor app is
 Windows-only, so Aula maps the keyboard's USB protocol from real captures and
 readbacks and documents every byte in [`docs/protocol/`](docs/protocol/).
-**Aula Studio**, the desktop app, draws the F75 from its real layout and streams
-live lighting effects to it over the 2.4 GHz receiver or the USB cable. The
-`aula` command does the same from a shell.
+**Aula Studio**, the desktop app, draws the F75 from its real layout, streams
+live lighting to it over the 2.4 GHz receiver or the USB cable, and edits what
+each key does. The `aula` command covers the same ground from a shell.
 
 <p align="center">
-  <img src="docs/images/studio.png" alt="Aula Studio Lighting screen: the F75 lit by a rainbow wave, the effect gallery, and the effect inspector" width="860">
+  <img src="docs/images/studio.png" alt="Aula Studio Lighting tab: the F75 lit by a rainbow wave beside the effect grid, brightness steps and motion sliders" width="860">
   <br>
-  <em>Aula Studio: live lighting, rendered headlessly by Rune</em>
+  <em>Lighting: pick an effect and tune it; it streams to the keyboard live</em>
 </p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/studio-keys.png" alt="Keys tab: M remapped to P and Caps Lock to Esc, shown in orange on the board, with the action grid"></td>
+    <td width="33%"><img src="docs/images/studio-macros.png" alt="Macros tab: a recorded macro with its taps and waits, bound to F5"></td>
+    <td width="33%"><img src="docs/images/studio-device.png" alt="Device tab: model, cable connection and firmware, with a key test heatmap on the board"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Keys: click a key, press its new one</em></td>
+    <td align="center"><em>Macros: record, then bind to a key</em></td>
+    <td align="center"><em>Device: facts and a key test</em></td>
+  </tr>
+</table>
+
+Every screenshot is the real app, rendered headlessly by Rune from a snapshot
+scene in [`app/src/main.rs`](app/src/main.rs). The key presses and remaps in
+them are sample input.
 
 ## Status
 
@@ -44,7 +61,10 @@ live lighting effects to it over the 2.4 GHz receiver or the USB cable. The
 | Effects: static, breathing, rainbow wave, ripple, heatmap, starlight, aurora, audio bars… | Work in the app and the CLI |
 | Read keymap, settings, colors, palette, macros | Read-only commands work on a real F75 |
 | Write keymap, on-board lighting, macros | Encoders are built and tested against readbacks; not yet sent to a keyboard |
-| Studio screens | Lighting is done. Keys, Macros and Device come next |
+| Studio: Lighting | Done: every effect, brightness and parameters, streamed live |
+| Studio: Keys | Remap any key on either layer by pressing it or picking from every assignable action. Reads the keyboard's keymap on connect; edits stay in the app until a write is tested |
+| Studio: Macros | Record taps with their timing, edit waits, bind to a key, set repeat. Kept in the app until a write is tested |
+| Studio: Device | Model, connection, firmware, battery, and a key test fed by the F75's own key presses |
 
 Aula never sends a write the vendor app was not seen sending, and never sends
 firmware, bootloader or factory-reset commands.
@@ -72,16 +92,28 @@ Replug the receiver (or reboot) so the input nodes pick up the new access.
 cargo run -p aula-studio
 ```
 
-Pick an effect from the gallery and tune it in the inspector. With the receiver
-or cable plugged in, the effect streams to the keyboard; without it, Studio
-previews it on screen.
+- **Lighting:** pick an effect, set brightness, tune its color and motion. With
+  the receiver or cable plugged in, the effect streams to the keyboard; without
+  it, Studio previews it on screen.
+- **Keys:** click a key on the board, then press the key or shortcut it should
+  send, or choose from keys, shortcuts, media, mouse and system actions. Esc
+  cancels.
+- **Macros:** make a macro, press Record and type (Esc stops), then choose the
+  key that runs it.
+- **Device:** check the connection and battery, and press keys on the F75 to
+  see each one register.
 
-Rune renders headlessly too, which is how the screenshot above is made:
+Rune renders headlessly too, which is how the screenshots above are made:
 
 ```bash
 cargo run -p aula-studio -- --snap docs/images/studio.png --at 2 --scene rainbow
+cargo run -p aula-studio -- --snap docs/images/studio-keys.png --at 2 --scene keys-remapped
+cargo run -p aula-studio -- --snap docs/images/studio-macros.png --at 2 --scene macros-recorded
+cargo run -p aula-studio -- --snap docs/images/studio-device.png --at 2 --scene device-tested
 cargo run -p aula-studio -- --tree tree.json --at 2
 ```
+
+The checked-in images are those renders scaled to 1720 px wide.
 
 ## Use the CLI
 
