@@ -12,11 +12,13 @@
 //! [`import_profile_json`] and [`import_macro_json`]; imports always
 //! receive fresh IDs.
 
+mod compile;
 mod io;
 mod macros;
 mod profile;
 mod store;
 
+pub use compile::CompiledProfile;
 pub use io::MacroBundle;
 pub use io::ProfileBundle;
 pub use io::export_macro_json;

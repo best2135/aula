@@ -44,6 +44,28 @@ fn open_missing_dir_creates_a_default_store() {
     assert_eq!(store.list_profiles().len(), 1);
     let profile = store.active_profile().unwrap();
     assert_eq!(profile.name, "Default");
+    // A fresh store is seeded with the F75 factory defaults, not
+    // blank zeroed blocks.
+    assert_eq!(
+        profile.led_block().unwrap(),
+        aula_proto::f75_default_led_block()
+    );
+    assert_eq!(
+        profile.normal_layer().unwrap(),
+        aula_proto::f75_default_normal_layer()
+    );
+    assert_eq!(
+        profile.fn_layer().unwrap(),
+        aula_proto::f75_default_fn_layer()
+    );
+    assert_eq!(
+        profile.colors().unwrap(),
+        aula_proto::f75_default_color_table()
+    );
+    assert_eq!(
+        profile.palette().unwrap(),
+        aula_proto::f75_default_rgb_table()
+    );
     assert_eq!(store.settings().active_profile, profile.id);
     assert_eq!(store.settings().fps, 30);
     assert!(dir.join("store.json").exists());
@@ -127,6 +149,43 @@ fn profile_crud() {
 
     store.delete_profile(copy_id).unwrap();
     assert_eq!(store.list_profiles(), vec![first, second]);
+    cleanup(&dir);
+}
+
+#[test]
+fn created_profiles_use_f75_factory_defaults() {
+    let dir = test_dir("created-defaults");
+    let mut store = Store::open(dir.clone()).unwrap();
+    let created_id = store.create_profile("Created").unwrap();
+    let created = store.profile(created_id).unwrap();
+    assert_eq!(created.name, "Created");
+    assert_eq!(
+        created.led_block().unwrap(),
+        aula_proto::f75_default_led_block()
+    );
+    assert_eq!(
+        created.normal_layer().unwrap(),
+        aula_proto::f75_default_normal_layer()
+    );
+    assert_eq!(
+        created.fn_layer().unwrap(),
+        aula_proto::f75_default_fn_layer()
+    );
+    assert_eq!(
+        created.colors().unwrap(),
+        aula_proto::f75_default_color_table()
+    );
+    assert_eq!(
+        created.palette().unwrap(),
+        aula_proto::f75_default_rgb_table()
+    );
+    assert!(created.macro_bindings.is_empty());
+    let expected = Profile::f75_default(created_id, "Created");
+    assert_eq!(created.led_block_hex, expected.led_block_hex);
+    assert_eq!(created.normal_layer_hex, expected.normal_layer_hex);
+    assert_eq!(created.fn_layer_hex, expected.fn_layer_hex);
+    assert_eq!(created.colors_hex, expected.colors_hex);
+    assert_eq!(created.palette_hex, expected.palette_hex);
     cleanup(&dir);
 }
 
